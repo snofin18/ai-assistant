@@ -13,6 +13,7 @@ use super::ExcelOwnedProcessIdentity;
 
 const MAX_REQUEST_ID_BYTES: usize = 64;
 const MAX_PIPE_NONCE_BYTES: usize = 128;
+const MAX_HELPER_EXECUTABLE_PATH_BYTES: usize = 32_768;
 const MAX_CONTROL_PAYLOAD_BYTES: usize = 65_536;
 const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
 
@@ -205,6 +206,7 @@ impl HelperIdentity {
         if self.process_id == 0
             || self.start_time_100ns == 0
             || self.executable_path.trim().is_empty()
+            || self.executable_path.len() > MAX_HELPER_EXECUTABLE_PATH_BYTES
             || self.pipe_nonce.is_empty()
             || self.pipe_nonce.len() > MAX_PIPE_NONCE_BYTES
         {
@@ -496,6 +498,15 @@ mod tests {
         assert!(HelperIdentity::new(0, 2, "C:\\helper.exe", "nonce").is_err());
         assert!(HelperIdentity::new(1, 0, "C:\\helper.exe", "nonce").is_err());
         assert!(HelperIdentity::new(1, 2, "", "nonce").is_err());
+        assert!(
+            HelperIdentity::new(
+                1,
+                2,
+                "x".repeat(MAX_HELPER_EXECUTABLE_PATH_BYTES + 1),
+                "nonce"
+            )
+            .is_err()
+        );
         assert!(HelperIdentity::new(1, 2, "C:\\helper.exe", "").is_err());
         assert!(
             HelperIdentity::new(1, 2, "C:\\helper.exe", "x".repeat(MAX_PIPE_NONCE_BYTES + 1))
@@ -540,6 +551,18 @@ mod tests {
                     helper_identity: IdentityObservation::Mismatch,
                     excel_identity: IdentityObservation::Matches,
                     helper_liveness: LivenessObservation::Exited,
+                    excel_liveness: LivenessObservation::Alive,
+                }
+            )?,
+            RecoveryAction::HumanReview
+        );
+        assert_eq!(
+            recovery_action(
+                &journal,
+                RecoveryObservation {
+                    helper_identity: IdentityObservation::Matches,
+                    excel_identity: IdentityObservation::Mismatch,
+                    helper_liveness: LivenessObservation::Alive,
                     excel_liveness: LivenessObservation::Alive,
                 }
             )?,
