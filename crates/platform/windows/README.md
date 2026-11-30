@@ -140,6 +140,10 @@
   10/10 重复运行、失败注入、ownership journal 与外部 watchdog；TASK-411 的 production
   journal 与 TASK-412 的进程内 watchdog 已组合为私有 cleanup primitives，但真实 task-end
   触发、Host 崩溃恢复、production Tool registration 与完整 runtime 装配仍未完成。
+- **Excel save-helper contract model 仍为 test-only**（TASK-422）：`#[cfg(test)]`
+  模块验证 ADR-0113 的封闭消息集、请求边界、六相位状态机、helper/Excel identity 与
+  Host/helper crash recovery 判定；不启动 helper、不创建 NamedPipe、不调用 COM，也不增加
+  production Tool/ToolBus/`tools.json`/rollback/assembly surface。
 - **UIPI（完整性级别）**：目标进程完整性级别高于本进程时，`ElementFromHandle` 等调用返回
   `E_ACCESSDENIED` → `PlatformPermission`。**不**自动提权、**不**绕过。
 - **无缓存**：每次属性读都是一次跨进程 COM 调用（**未使用** `IUIAutomationCacheRequest`）。
