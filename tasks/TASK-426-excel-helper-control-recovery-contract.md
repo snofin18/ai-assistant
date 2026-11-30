@@ -1,6 +1,6 @@
 # TASK-426 Excel save-helper control/recovery journal contract conflict
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper contract integration audit
 
 ---
@@ -76,7 +76,7 @@ git diff --check
 - [ ] 至少评估三种修复方向，并说明为何本卡不直接改 spec/parser。
 - [ ] `DRIFT-426-1` 写入审计文件与 LEDGER，后续卡可据此派单。
 - [ ] 产品代码、公共 API/schema/依赖与 production surface 零变化。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 <!-- ══ 分界线：以上是卡片正文，Orchestrator 所有，Implementer 只读 ══
      以下由 Implementer 填写。改动分界线以上任何正文行 = 漂移触发器 ⑤；
@@ -137,6 +137,10 @@ git diff --check
 - desktop-ui `pnpm lint` / `typecheck` / `test`：PASSED，Node 90 passed，
   Vitest 5 passed。
 - `git diff --check`：PASSED。
+- PR #923 checks 11/11 success；merge `c9d7fa14fd4ef58f76a2e7b797f5bf1bdc2d6e63`；
+  post-merge main CI `46518750687` 最终 success。main CI attempt 1 的 Windows 两条既有
+  process-watchdog 用例未产生 descendant，failed-job rerun 后 success；macOS 两次因
+  runner acquisition `runner_id=0` 取消，最终 rerun success。
 
 ### 4. DoD 逐条核对
 
@@ -165,7 +169,7 @@ COM save、ToolBus、`tools.json`、rollback 与 assembly 保持关闭。
 ### 8. 新增长期记忆
 
 本卡把 `DRIFT-426-1` 留在审计与 LEDGER；未改 `docs/memory/*`，避免在本卡 write scope
-之外追加长期记忆。
+之外追加长期记忆。最终 rollout audit：`bash=14`、`cmd=0`、`missing=0`。
 
 ### 9. 给审阅者的关注点
 
