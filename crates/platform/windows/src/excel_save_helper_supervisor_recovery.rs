@@ -178,11 +178,7 @@ pub(super) fn parse_recovery_journal(
     input: &[u8],
     now_utc: u64,
 ) -> PlatformResult<RecoveryJournal> {
-    if input.is_empty() || input.len() > MAX_RECOVERY_JOURNAL_BYTES {
-        return Err(supervisor_invalid(
-            "recovery journal is empty or exceeds its bound",
-        ));
-    }
+    validate_recovery_input(input)?;
     let value = parse(input)?;
     let fields = exact_object(
         &value,
@@ -200,6 +196,22 @@ pub(super) fn parse_recovery_journal(
         ],
         "Excel save helper recovery journal",
     )?;
+    validate_recovery_schema(fields)?;
+    let journal = recovery_journal_from_fields(fields)?;
+    journal.validate(now_utc)?;
+    Ok(journal)
+}
+
+fn validate_recovery_input(input: &[u8]) -> PlatformResult<()> {
+    if input.is_empty() || input.len() > MAX_RECOVERY_JOURNAL_BYTES {
+        return Err(supervisor_invalid(
+            "recovery journal is empty or exceeds its bound",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_recovery_schema(fields: &BTreeMap<String, JsonValue>) -> PlatformResult<()> {
     let schema_version = u16::try_from(required_u64(fields, "schema_version")?)
         .map_err(|_| supervisor_invalid("recovery journal schema version exceeds u16"))?;
     if schema_version != RECOVERY_SCHEMA_VERSION {
@@ -207,7 +219,13 @@ pub(super) fn parse_recovery_journal(
             "recovery journal schema version does not match",
         ));
     }
-    let journal = RecoveryJournal {
+    Ok(())
+}
+
+fn recovery_journal_from_fields(
+    fields: &BTreeMap<String, JsonValue>,
+) -> PlatformResult<RecoveryJournal> {
+    Ok(RecoveryJournal {
         task_id: required_u64(fields, "task_id")?,
         session_id: required_u64(fields, "session_id")?,
         helper_identity: parse_process_identity(
@@ -220,9 +238,7 @@ pub(super) fn parse_recovery_journal(
         created_at_utc: required_u64(fields, "created_at_utc")?,
         deadline_utc: required_u64(fields, "deadline_utc")?,
         result_summary: required_string(fields, "result_summary")?.to_owned(),
-    };
-    journal.validate(now_utc)?;
-    Ok(journal)
+    })
 }
 
 /// Load at most eight bounded recovery journals from one absolute root.
