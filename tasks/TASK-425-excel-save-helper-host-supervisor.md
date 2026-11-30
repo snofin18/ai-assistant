@@ -160,6 +160,9 @@ git diff --check
 - `git diff --check`：PASSED。
 - 实现 PR #915 checks 11/11 success；merge `b13b74de94d38b1407d960271557e7b459de6054`；
   post-merge main CI `46454516318` success。
+- 证据回填 PR #916 checks 11/11 success；merge
+  `1c458dfbacf06c63be0d76e5288eeb7c6025be25`；post-merge main CI
+  `46465693659` success。
 
 ### 4. DoD 逐条核对
 
@@ -178,7 +181,8 @@ git diff --check
 - 单卡 staged diff 为 10 files / 1553 insertions。用户本轮明确指定“补齐 Host
   launch/recovery integration”，因此保留 launch、真实 binary integration 与 recovery
   journal 决策为一个连续 test-only 切片；未借此扩大 production surface。
-- 本轮最终 rollout shell misuse 计数将在所有 PR/CI/收口命令结束后审计并写入 round 2。
+- 本轮最终 rollout 审计为 `bash=42`、`cmd=0`、`missing=0`；该计数已写入
+  round 2 与 LEDGER correction。
 
 ### 6. 更合理做法
 
