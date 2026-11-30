@@ -110,7 +110,8 @@ git diff --check
 
 ### 5. 偏差
 
-无。
+无契约冲突。独立 review P2 指出阶段计划缺少 TASK-421 完成标记；已按 AGENTS §11.1/§11.3
+同步 `plans/stage-2-excel.md` 的当前进度句与批次表行。
 
 ### 6. 新增长期记忆
 
