@@ -181,7 +181,7 @@ git diff --check
 - 单卡 staged diff 为 10 files / 1553 insertions。用户本轮明确指定“补齐 Host
   launch/recovery integration”，因此保留 launch、真实 binary integration 与 recovery
   journal 决策为一个连续 test-only 切片；未借此扩大 production surface。
-- 本轮最终 rollout 审计为 `bash=42`、`cmd=0`、`missing=0`；该计数已写入
+- 本轮最终 rollout 审计为 `bash=43`、`cmd=0`、`missing=0`；该计数已写入
   round 2 与 LEDGER correction。
 
 ### 6. 更合理做法
