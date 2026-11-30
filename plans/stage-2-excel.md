@@ -1,6 +1,6 @@
 # 阶段 2 — Excel L1 COM + Adapter 规范化
 
-> 周期 6~8 周　状态：**InProgress（2026-11-27）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 已完成；ADR-0113 已 Accepted（2026-11-30）。
+> 周期 6~8 周　状态：**InProgress（2026-11-27）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 已完成；ADR-0113 已 Accepted（2026-11-30）；TASK-423 helper process handshake 处于 Review。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
 > TASK-372 真实 Excel
@@ -187,6 +187,7 @@
 | 6j production save helper contract | **TASK-421 ✅** | Excel T2.2 / ADR + spec | `tasks/TASK-421-excel-production-save-helper-contract.md` | Done（ADR-0113 Proposed + Draft workflow spec；helper process、认证 IPC、完整 identity、bounded journal、save/rollback、Host/helper crash recovery、production gate；PR #900 merge `f843486` / main CI `46338736861` success；ADR/spec 待批准，helper/IPC/COM save/ToolBus/tools.json/rollback/assembly 未实现） |
 | 6k ADR acceptance | **ADR-0113 Accepted** | Excel T2.2 / ADR + spec | `docs/adr/0113-excel-t22-production-save-helper.md` | Accepted（2026-11-30 人类明确批准；workflow spec 同步 Accepted；helper/IPC/COM save/ToolBus/tools.json/rollback/assembly 仍未实现，真实崩溃验收与 production gate 继续关闭） |
 | 6l helper contract model | **TASK-422 ✅** | Windows platform / test-only contract | `tasks/TASK-422-excel-save-helper-contract-tests.md` | Done：七个封闭消息、请求边界、六相位状态机、identity 与 recovery 判定；二/三次 review 修复 TTL 受信时钟，补齐身份漂移、`accept` 过期状态不推进、字面值 256 KiB 边界和 terminal live 回归；专项 5 passed、platform lib 201 passed / 8 ignored、workspace/doctest、fmt/clippy 与治理门禁全绿，文件 584 行；PR #903 checks 22（21 success + 1 skipped），merge `986ce78` / main CI `46364477471` success；不实现 helper/IPC/COM/ToolBus/tools.json/rollback/assembly |
+| 6m helper process handshake | **TASK-423 Review** | Windows platform / helper process + IPC | `tasks/TASK-423-excel-helper-ipc-handshake.md` | Review：独立 `assistant-excel-save-helper` binary 复用 `assistant-ipc` NamedPipe/framing/token，完成真实握手；5 个库内真实进程用例 + 6 个 binary 用例覆盖错误 Host/token、10 组参数边界、accept timeout、4/5 稳定退出码及实际 binary PID/creation FILETIME/path 捕获；不实现控制消息/COM/journal/ToolBus/tools.json/rollback/assembly |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 

@@ -155,6 +155,7 @@ name = "assistant-platform-windows"
 version = "0.1.0"
 dependencies = [
  "assistant-browser-profile",
+ "assistant-ipc",
  "assistant-platform-api",
  "windows",
 ]
