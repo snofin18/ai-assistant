@@ -1,8 +1,8 @@
 # spec: Excel T2.2 production save helper workflow
 
-> 状态：**Draft**（2026-11-30，TASK-421；依赖 ADR-0113 Proposed）
-> 定位：production save helper process 的契约草案，不是已批准实现。
-> 禁止在契约批准与实现卡完成前填写 production `tools.json`、ToolBus 或 assembly。
+> 状态：**Accepted**（2026-11-30，TASK-421；依赖 ADR-0113 Accepted；人类明确批准）
+> 定位：production save helper process 的已接受实现契约，不代表 helper 已实现。
+> 禁止在实现卡、真实崩溃验收和 production gate 完成前填写 production `tools.json`、ToolBus 或 assembly。
 
 ## 1. 范围
 

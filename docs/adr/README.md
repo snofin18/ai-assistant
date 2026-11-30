@@ -132,7 +132,7 @@
 | **0110** | `0110-excel-t21-implementation-order.md` | **Accepted** | ADR-0108 D10 优先：真实 COM、人类在场单次 `.xlsx` 验收与重复收敛全部通过前，生产 `tools.json`/rollback/assembly/ToolBus 保持空；固定顺序改为 fake runtime → 私有 ToolHandler 合同测试 → private COM runner prototype → 单次真机 → 重复收敛 → 最后注册（人类 2026-11-24 确认；TASK-399） |
 | **0111** | `0111-excel-t21-runner-injection-boundary.md` | **Accepted** | `platform-windows` 持有窄公共 Excel COM worker handle，`agent-core` 保留领域适配；TASK-401 只开放 create/PID/read-only open/cell text/read/close/shutdown 与 ignored 真机验收，不向 `platform/api` 增加 Excel 专用 trait，生产 tools/ToolBus 继续为空（人类 2026-11-25 批准 TASK-401） |
 | **0112** | `0112-excel-t21-reader-surface.md` | **Accepted** | TASK-402 在 platform-windows 扩展完整 Excel T2.1 只读面：owned identity、workbook/worksheet/name/calculation snapshot、value2/formula/text range、fingerprint 与 ownership；agent-core 只做私有领域映射，生产 tools/ToolBus 继续为空 |
-| **0113** | `0113-excel-t22-production-save-helper.md` | **Proposed** | Excel T2.2 production save 采用独立 helper process：完整 helper/Excel identity、NamedPipe 认证、有界 journal、save/rollback、Host crash 恢复与 production gate；在 Proposed/Draft 阶段 production tools/ToolBus/assembly 保持空（TASK-421） |
+| **0113** | `0113-excel-t22-production-save-helper.md` | **Accepted** | Excel T2.2 production save 采用独立 helper process：完整 helper/Excel identity、NamedPipe 认证、有界 journal、save/rollback、Host crash 恢复与 production gate；2026-11-30 人类批准，spec 同步 Accepted，实现与 production 注册仍由后续独立卡把关（TASK-421） |
 
 **下一个可用编号：0114**（= §1 与 §2 已用最大号 **0113** + 1；由 `cargo run -p xtask -- adr-index`
 的 `adr/next-number-wrong` 规则机器校验，写错即红灯）。
