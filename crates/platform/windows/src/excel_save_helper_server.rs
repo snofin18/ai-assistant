@@ -82,6 +82,13 @@ pub struct HelperOptions {
 }
 
 impl HelperOptions {
+    /// Validate and construct the fixed helper configuration.
+    ///
+    /// This function has no side effects and is idempotent for identical inputs.
+    ///
+    /// # Errors
+    /// Returns [`HelperServerError::InvalidArguments`] when the pipe component,
+    /// token environment name, Host image path, or timeout is outside its bound.
     pub fn new(
         pipe_name: String,
         token_environment_variable: String,

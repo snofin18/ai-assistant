@@ -68,6 +68,7 @@ cargo test -p assistant-platform-windows --lib
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
+cargo run -p xtask -- check-comments
 cargo run -p xtask -- check-ledger
 cargo run -p xtask -- hygiene
 cargo run -p xtask -- docscan
@@ -140,6 +141,7 @@ git diff --check
   --all-targets -- -D warnings`：PASSED。
 - `cargo clippy --all-targets -- -D warnings`：PASSED；仅保留既有 unknown-lint
   warning。
+- `cargo run -p xtask -- check-comments`：PASSED，0 error；保留 78 个既有 warning。
 - `cargo run -p xtask -- hygiene`：PASSED；helper 新文件无新增 hygiene warning。
 
 ### 4. DoD 核对
