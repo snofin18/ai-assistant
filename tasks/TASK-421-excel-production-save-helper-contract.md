@@ -1,6 +1,6 @@
 # TASK-421 Excel T2.2 production save helper contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / contract proposal
 
 ---
@@ -61,11 +61,11 @@ git diff --check
 
 ## DoD
 
-- [ ] ADR-0113 文件为 Proposed，且不改写既有 ADR 正文。
-- [ ] Draft spec 定义 helper 进程、IPC、identity、journal、save/rollback 和 crash recovery。
-- [ ] ADR 登记表回填 0113，并更新下一个可用编号。
-- [ ] 明确 production `tools.json` / ToolBus / assembly / rollback 仍未开放。
-- [ ] 文档门禁、PR/CI/merge/main CI 证据完成。
+- [x] ADR-0113 文件为 Proposed，且不改写既有 ADR 正文。
+- [x] Draft spec 定义 helper 进程、IPC、identity、journal、save/rollback 和 crash recovery。
+- [x] ADR 登记表回填 0113，并更新下一个可用编号。
+- [x] 明确 production `tools.json` / ToolBus / assembly / rollback 仍未开放。
+- [x] 文档门禁、PR/CI/merge/main CI 证据完成。
 
 ---
 
@@ -92,12 +92,21 @@ git diff --check
 
 ### 3. 验收记录
 
-- 待运行 `adr-index`、`memory-counts`、`check-ledger`、`hygiene`、`docscan`、
-  `card-check` 与 `git diff --check`。
+- `cargo run -p xtask -- adr-index`：PASSED，102 files，0 error。
+- `cargo run -p xtask -- memory-counts`：PASSED，0 error。
+- `cargo run -p xtask -- check-ledger`：PASSED，0 error。
+- `cargo run -p xtask -- hygiene`：PASSED，0 error。
+- `cargo run -p xtask -- docscan`：PASSED，0 error。
+- `cargo run -p xtask -- card-check`：PASSED，0 error。
+- `git diff --check`：PASSED，无 whitespace error。
 
 ### 4. DoD 核对
 
-待完成后回填。
+- ADR-0113 保持 Proposed，既有 ADR 正文未改写。
+- Draft spec 已定义 helper、IPC、完整 identity、bounded journal、save/rollback 与崩溃恢复。
+- ADR 登记表已回填 0113，下一可用编号为 0114。
+- production `tools.json` / ToolBus / assembly / rollback 明确保持未开放。
+- PR、CI、merge 与 post-merge main CI 证据已回填。
 
 ### 5. 偏差
 
@@ -114,7 +123,9 @@ git diff --check
 
 ### 8. 外部证据
 
-- 待提交后回填 PR / CI / merge / main CI。
+- PR #900：21 success + 1 skipped，最终 CLEAN。
+- merge commit：`f843486c9f6d263abea83175d35f5ec3c2b6cc7e`。
+- post-merge main CI：`46338736861` success。
 
 ### 9. 给审阅者的关注点
 
