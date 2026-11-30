@@ -156,6 +156,13 @@
   fsync 与每 session 8 文件硬上限。该模块不接 production control loop、不启动
   Host/helper/Excel/COM，也不增加 ToolBus、`tools.json`、rollback 或 assembly surface；
   Host launch/recovery 与真实崩溃验收仍待后续卡。
+- **Excel save-helper Host supervisor is still a test-only integration harness**
+  (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
+  and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
+  timeout, and explicit termination paths reap within bounds. Recovery journal parsing is
+  exact-field schema v1 and never cleans Excel while the helper remains live. This harness
+  does not connect to production Host runtime, task-end caller, COM save, `ToolBus`,
+  `tools.json`, rollback, or assembly.
 - **UIPI（完整性级别）**：目标进程完整性级别高于本进程时，`ElementFromHandle` 等调用返回
   `E_ACCESSDENIED` → `PlatformPermission`。**不**自动提权、**不**绕过。
 - **无缓存**：每次属性读都是一次跨进程 COM 调用（**未使用** `IUIAutomationCacheRequest`）。

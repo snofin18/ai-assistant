@@ -1,0 +1,174 @@
+//! Process-entry integration tests for the Excel save-helper Host supervisor.
+//!
+//! These tests launch the real helper binary, capture its complete process
+//! identity, complete one authenticated IPC handshake or bounded timeout, and
+//! verify that no helper process remains.
+
+#![cfg(windows)]
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use assistant_ipc::{NamedPipeTransport, Transport, client_handshake, generate_session_id};
+use assistant_platform_api::PlatformResult;
+
+#[allow(dead_code)]
+#[path = "../src/cdp/json.rs"]
+mod json;
+
+mod cdp {
+    pub use crate::json::*;
+}
+
+#[path = "../src/excel_save_helper_supervisor.rs"]
+mod supervisor;
+
+use supervisor::{
+    HelperLaunchRequest, ProcessIdentity, RecoveryAction, RecoveryProcessState,
+    decide_recovery_action, launch_helper,
+};
+
+const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
+const TOKEN_ENVIRONMENT: &str = "TASK425_HELPER_TOKEN";
+const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn helper_request(pipe_name: &str, timeout: Duration) -> PlatformResult<HelperLaunchRequest> {
+    let host_image = std::env::current_exe()
+        .map_err(|error| supervisor::supervisor_io_error("locate Host image", 0, &error))?;
+    HelperLaunchRequest::new(
+        PathBuf::from(HELPER_BINARY),
+        pipe_name.to_owned(),
+        TOKEN_ENVIRONMENT.to_owned(),
+        host_image,
+        timeout,
+    )
+}
+
+fn probe_process_identity(process_id: u32) -> PlatformResult<Option<ProcessIdentity>> {
+    let script = format!(
+        "$p = Get-Process -Id {process_id} -ErrorAction Stop; \
+         [Console]::WriteLine($p.StartTime.ToFileTimeUtc()); \
+         [Console]::WriteLine($p.Path)"
+    );
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .map_err(|error| {
+            supervisor::supervisor_io_error("probe helper identity", process_id, &error)
+        })?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut lines = text.lines();
+    let start_time_100ns = lines
+        .next()
+        .and_then(|value| value.parse::<u64>().ok())
+        .ok_or_else(|| {
+            supervisor::supervisor_invalid("helper identity omitted creation filetime")
+        })?;
+    let executable_path = lines
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| supervisor::supervisor_invalid("helper identity omitted executable path"))?;
+    Ok(Some(ProcessIdentity {
+        process_id,
+        start_time_100ns,
+        executable_path: executable_path.to_owned(),
+    }))
+}
+
+fn new_session() -> PlatformResult<(String, String)> {
+    let session = generate_session_id().map_err(|error| {
+        supervisor::supervisor_invalid(format!("session generation failed: {error}"))
+    })?;
+    let session_text = session.as_str().to_owned();
+    let pipe_name = format!("assistant-task425-supervisor-{session_text}");
+    Ok((session_text, pipe_name))
+}
+
+fn connect_and_handshake(
+    pipe_name: &str,
+    token: &str,
+) -> Result<assistant_ipc::ServerHello, assistant_ipc::IpcError> {
+    let mut transport = NamedPipeTransport::client(pipe_name)?;
+    transport.connect(IDENTITY_TIMEOUT)?;
+    client_handshake(&mut transport, token, Vec::new(), IDENTITY_TIMEOUT)
+}
+
+fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
+    let deadline = Instant::now() + IDENTITY_TIMEOUT;
+    loop {
+        if probe_process_identity(process_id)?.is_none() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(supervisor::supervisor_invalid(format!(
+                "helper process remained live after cleanup: {process_id}"
+            )));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn test_supervisor_launches_identity_bound_helper_and_completes_handshake() -> PlatformResult<()> {
+    let (session, pipe_name) = new_session()?;
+    let token = session;
+    let request = helper_request(&pipe_name, Duration::from_secs(5))?;
+    let mut helper = launch_helper(&request, &token, probe_process_identity)?;
+    let process_id = helper.identity().process_id;
+    assert!(process_id > 0);
+    assert!(helper.identity().start_time_100ns > 0);
+
+    let handshake = connect_and_handshake(&pipe_name, &token);
+    assert!(handshake.is_ok(), "helper handshake: {handshake:?}");
+    let status = helper.wait_for_exit(IDENTITY_TIMEOUT)?;
+    assert!(status.success(), "helper status: {status}");
+    assert_process_gone(process_id)
+}
+
+#[test]
+fn test_supervisor_observes_bounded_helper_timeout_and_reaps() -> PlatformResult<()> {
+    let (session, pipe_name) = new_session()?;
+    let request = helper_request(&pipe_name, Duration::from_secs(2))?;
+    let mut helper = launch_helper(&request, &session, probe_process_identity)?;
+    let process_id = helper.identity().process_id;
+    let status = helper.wait_for_exit(IDENTITY_TIMEOUT)?;
+    assert_eq!(status.code(), Some(5));
+    assert_process_gone(process_id)
+}
+
+#[test]
+fn test_supervisor_explicit_termination_leaves_no_helper_process() -> PlatformResult<()> {
+    let (session, pipe_name) = new_session()?;
+    let request = helper_request(&pipe_name, Duration::from_secs(30))?;
+    let mut helper = launch_helper(&request, &session, probe_process_identity)?;
+    let process_id = helper.identity().process_id;
+    let status = helper.terminate()?;
+    assert!(
+        !status.success(),
+        "terminated helper unexpectedly succeeded"
+    );
+    assert_process_gone(process_id)
+}
+
+#[test]
+fn test_supervisor_recovery_never_cleans_excel_while_helper_is_live() {
+    assert_eq!(
+        decide_recovery_action(
+            RecoveryProcessState::Matching,
+            RecoveryProcessState::Matching
+        ),
+        RecoveryAction::WaitForHelper
+    );
+    assert_eq!(
+        decide_recovery_action(
+            RecoveryProcessState::Missing,
+            RecoveryProcessState::Matching
+        ),
+        RecoveryAction::TerminateExcel
+    );
+}

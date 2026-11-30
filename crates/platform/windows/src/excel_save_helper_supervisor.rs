@@ -1,0 +1,465 @@
+//! Test-only Host launch and recovery supervisor for the Excel save helper.
+//!
+//! Responsibilities:
+//! - validate the fixed helper launch request and pass the token only by environment;
+//! - capture the helper PID, creation FILETIME, and executable path after spawn;
+//! - terminate and reap a child when identity capture or explicit waiting fails;
+//! - parse bounded ADR-0113 recovery journals and decide only identity-safe actions.
+//!
+//! Boundaries:
+//! - no Excel, COM, workbook, save, rollback, `ToolBus`, or production registration;
+//! - no generic command execution and no reuse of a PID without its complete identity;
+//! - no public API or protocol-schema change.
+//!
+//! Invariants:
+//! 1. every spawned helper is either observed with complete identity or reaped;
+//! 2. recovery never terminates Excel while the helper remains live;
+//! 3. identity mismatch, access failure, expired deadline, or malformed journal is incident-only.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use assistant_ipc::validate_authentication_token;
+use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
+
+const MIN_HELPER_TIMEOUT_MS: u64 = 100;
+const MAX_HELPER_TIMEOUT_MS: u64 = 30_000;
+const MAX_PIPE_NAME_BYTES: usize = 200;
+const MAX_TOKEN_ENVIRONMENT_BYTES: usize = 128;
+const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
+const IDENTITY_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Complete process identity captured for helper or Excel ownership checks.
+///
+/// A single PID is never sufficient: recovery also requires the creation
+/// FILETIME and executable path to match. Constructing this value has no side
+/// effects and the value is immutable in normal use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub process_id: u32,
+    pub start_time_100ns: u64,
+    pub executable_path: String,
+}
+
+impl ProcessIdentity {
+    fn validate(&self, context: &str) -> PlatformResult<()> {
+        if self.process_id == 0
+            || self.start_time_100ns == 0
+            || !is_valid_absolute_path(&self.executable_path, MAX_EXECUTABLE_PATH_BYTES)
+        {
+            return Err(supervisor_invalid(format!(
+                "{context} process identity is incomplete or exceeds its bound"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Validated fixed launch request for one Excel save-helper process.
+///
+/// The request contains no token; the caller supplies it only through the
+/// configured child-process environment. Validation has no side effects and is
+/// idempotent.
+#[derive(Debug, Clone)]
+pub struct HelperLaunchRequest {
+    pub helper_executable: PathBuf,
+    pub pipe_name: String,
+    pub token_environment_variable: String,
+    pub host_image: PathBuf,
+    pub timeout: Duration,
+}
+
+impl HelperLaunchRequest {
+    /// Validate and construct one fixed helper launch request.
+    ///
+    /// # Errors
+    /// Returns `ToolInvalidArgs` when a path, pipe name, environment name, or
+    /// timeout is outside ADR-0113 bounds.
+    pub fn new(
+        helper_executable: PathBuf,
+        pipe_name: String,
+        token_environment_variable: String,
+        host_image: PathBuf,
+        timeout: Duration,
+    ) -> PlatformResult<Self> {
+        let request = Self {
+            helper_executable,
+            pipe_name,
+            token_environment_variable,
+            host_image,
+            timeout,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    fn validate(&self) -> PlatformResult<()> {
+        validate_executable_path(&self.helper_executable, "helper executable")?;
+        validate_executable_path(&self.host_image, "Host image")?;
+        validate_pipe_name(&self.pipe_name)?;
+        validate_token_environment_variable(&self.token_environment_variable)?;
+        let timeout_ms = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
+        if !(MIN_HELPER_TIMEOUT_MS..=MAX_HELPER_TIMEOUT_MS).contains(&timeout_ms) {
+            return Err(supervisor_invalid(
+                "helper launch timeout is outside its fixed bound",
+            ));
+        }
+        Ok(())
+    }
+
+    fn arguments(&self) -> Vec<OsString> {
+        vec![
+            OsString::from("--pipe"),
+            OsString::from(&self.pipe_name),
+            OsString::from("--token-env"),
+            OsString::from(&self.token_environment_variable),
+            OsString::from("--host-image"),
+            self.host_image.as_os_str().to_owned(),
+            OsString::from("--timeout-ms"),
+            OsString::from(self.timeout.as_millis().to_string()),
+        ]
+    }
+
+    fn command(&self, token: &str) -> PlatformResult<Command> {
+        validate_authentication_token(token)
+            .map_err(|error| supervisor_invalid(format!("helper token is invalid: {error}")))?;
+        self.validate()?;
+        let mut command = Command::new(&self.helper_executable);
+        command
+            .args(self.arguments())
+            .env(&self.token_environment_variable, token)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(command)
+    }
+}
+
+/// Live helper child bound to its complete captured process identity.
+///
+/// Dropping a still-live value attempts full process-tree termination and
+/// aborts the test process if cleanup cannot be reaped. Explicit termination
+/// APIs should be preferred when an error can be reported.
+#[derive(Debug)]
+pub struct SupervisedHelper {
+    child: Option<Child>,
+    identity: ProcessIdentity,
+}
+
+impl SupervisedHelper {
+    /// Return the immutable identity captured immediately after spawn.
+    ///
+    /// This accessor has no side effects and is idempotent.
+    pub const fn identity(&self) -> &ProcessIdentity {
+        &self.identity
+    }
+
+    /// Wait for helper exit within a hard deadline.
+    ///
+    /// If the deadline expires, the helper process tree is terminated and
+    /// reaped. Repeating the call after a successful reap returns
+    /// `ToolInvalidArgs` because the child has already been consumed.
+    ///
+    /// # Errors
+    /// Returns `TargetUnresponsive` when termination does not converge and
+    /// `Fatal` for polling, taskkill, or reap failures.
+    pub fn wait_for_exit(&mut self, timeout: Duration) -> PlatformResult<ExitStatus> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| supervisor_invalid("helper child was already reaped"))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().map_err(|error| {
+                supervisor_io_error("poll helper process exit", self.identity.process_id, &error)
+            })? {
+                self.child.take();
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                let status = terminate_process_tree(child, self.identity.process_id)?;
+                self.child.take();
+                return Ok(status);
+            }
+            thread::sleep(IDENTITY_POLL_INTERVAL);
+        }
+    }
+
+    /// Terminate and reap the helper process tree.
+    ///
+    /// The call has the side effect of terminating the child tree. It is not
+    /// idempotent after the child has already been reaped.
+    ///
+    /// # Errors
+    /// Returns `TargetUnresponsive` when reap does not converge and `Fatal`
+    /// for process polling, taskkill, or wait failures.
+    pub fn terminate(&mut self) -> PlatformResult<ExitStatus> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| supervisor_invalid("helper child was already reaped"))?;
+        let status = terminate_process_tree(child, self.identity.process_id)?;
+        self.child.take();
+        Ok(status)
+    }
+}
+
+impl Drop for SupervisedHelper {
+    fn drop(&mut self) {
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        if terminate_process_tree(child, self.identity.process_id).is_err() {
+            std::process::abort();
+        }
+    }
+}
+
+/// Launch one helper and capture its complete identity within the request deadline.
+///
+/// The probe is injected so tests can use a bounded production identity query
+/// or an equivalent failure-diagnostic probe. On any error after spawn, the
+/// child tree is terminated and reaped before the original error is returned.
+///
+/// # Errors
+/// Returns `Fatal` for spawn, identity, or cleanup failures and
+/// `TargetUnresponsive` when identity is not observable before the deadline.
+pub fn launch_helper(
+    request: &HelperLaunchRequest,
+    token: &str,
+    mut probe_identity: impl FnMut(u32) -> PlatformResult<Option<ProcessIdentity>>,
+) -> PlatformResult<SupervisedHelper> {
+    let mut command = request.command(token)?;
+    let mut child = command.spawn().map_err(|error| {
+        supervisor_io_error("spawn Excel save helper", std::process::id(), &error)
+    })?;
+    let process_id = child.id();
+    let deadline = Instant::now() + request.timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(supervisor_invalid(format!(
+                    "helper exited before identity capture with status {status}"
+                )));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return terminate_after_error(
+                    &mut child,
+                    process_id,
+                    supervisor_io_error("poll helper during identity capture", process_id, &error),
+                );
+            }
+        }
+        match probe_identity(process_id) {
+            Ok(Some(identity)) => {
+                if let Err(error) = identity.validate("helper") {
+                    return terminate_after_error(&mut child, process_id, error);
+                }
+                if !same_image_path(
+                    &identity.executable_path,
+                    &request.helper_executable.to_string_lossy(),
+                ) {
+                    return terminate_after_error(
+                        &mut child,
+                        process_id,
+                        PlatformError::new(
+                            ErrorCode::Fatal,
+                            "helper executable identity does not match the launch request",
+                        ),
+                    );
+                }
+                return Ok(SupervisedHelper {
+                    child: Some(child),
+                    identity,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return terminate_after_error(&mut child, process_id, error);
+            }
+        }
+        if Instant::now() >= deadline {
+            return terminate_after_error(
+                &mut child,
+                process_id,
+                PlatformError::new(
+                    ErrorCode::TargetUnresponsive,
+                    "helper process identity was not observable before its deadline",
+                ),
+            );
+        }
+        thread::sleep(IDENTITY_POLL_INTERVAL);
+    }
+}
+
+fn terminate_after_error<T>(
+    child: &mut Child,
+    process_id: u32,
+    original_error: PlatformError,
+) -> PlatformResult<T> {
+    if let Err(cleanup_error) = terminate_process_tree(child, process_id) {
+        return Err(PlatformError::new(
+            ErrorCode::Fatal,
+            format!("{original_error}; helper cleanup also failed: {cleanup_error}"),
+        ));
+    }
+    Err(original_error)
+}
+
+fn terminate_process_tree(child: &mut Child, process_id: u32) -> PlatformResult<ExitStatus> {
+    if let Some(status) = child.try_wait().map_err(|error| {
+        supervisor_io_error("poll helper before termination", process_id, &error)
+    })? {
+        return Ok(status);
+    }
+    let taskkill = Command::new("taskkill.exe")
+        .args(["/PID", &process_id.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match taskkill {
+        Ok(status) => {
+            if let Some(exit_status) = child.try_wait().map_err(|error| {
+                supervisor_io_error("poll helper after taskkill", process_id, &error)
+            })? {
+                return Ok(exit_status);
+            }
+            if !status.success() {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("taskkill failed for helper process {process_id} with status {status}"),
+                ));
+            }
+        }
+        Err(error) => {
+            if let Some(exit_status) = child.try_wait().map_err(|poll_error| {
+                supervisor_io_error(
+                    "poll helper after taskkill failure",
+                    process_id,
+                    &poll_error,
+                )
+            })? {
+                return Ok(exit_status);
+            }
+            return Err(supervisor_io_error(
+                "start helper process-tree termination",
+                process_id,
+                &error,
+            ));
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().map_err(|error| {
+            supervisor_io_error("reap terminated helper process tree", process_id, &error)
+        })? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(PlatformError::new(
+                ErrorCode::TargetUnresponsive,
+                format!("helper process-tree reap exceeded its deadline: {process_id}"),
+            ));
+        }
+        thread::sleep(IDENTITY_POLL_INTERVAL);
+    }
+}
+
+fn validate_executable_path(path: &Path, context: &str) -> PlatformResult<()> {
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| supervisor_invalid(format!("{context} path is not UTF-8")))?;
+    if !is_valid_absolute_path(path_text, MAX_EXECUTABLE_PATH_BYTES) {
+        return Err(supervisor_invalid(format!(
+            "{context} path is not an absolute bounded path"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_pipe_name(pipe_name: &str) -> PlatformResult<()> {
+    if pipe_name.is_empty()
+        || pipe_name.len() > MAX_PIPE_NAME_BYTES
+        || pipe_name.contains(['\\', '/', '\0'])
+        || pipe_name.chars().any(char::is_whitespace)
+    {
+        return Err(supervisor_invalid(
+            "helper pipe name is empty, too long, or contains invalid bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_token_environment_variable(name: &str) -> PlatformResult<()> {
+    if name.is_empty()
+        || name.len() > MAX_TOKEN_ENVIRONMENT_BYTES
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(supervisor_invalid(
+            "helper token environment variable is invalid",
+        ));
+    }
+    Ok(())
+}
+
+fn is_valid_absolute_path(path: &str, maximum_bytes: usize) -> bool {
+    !path.is_empty()
+        && path.len() <= maximum_bytes
+        && !path.contains('\0')
+        && Path::new(path).is_absolute()
+}
+
+fn same_image_path(expected: &str, actual: &str) -> bool {
+    normalize_image_path(expected) == normalize_image_path(actual)
+}
+
+fn normalize_image_path(path: &str) -> String {
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('/', "\\")
+        .to_ascii_lowercase()
+}
+
+/// Build a typed invalid-argument error for the test-only supervisor.
+///
+/// The helper is pure and idempotent.
+pub fn supervisor_invalid(message: impl Into<String>) -> PlatformError {
+    PlatformError::new(ErrorCode::ToolInvalidArgs, message)
+}
+
+/// Build a typed fatal error for supervisor process I/O.
+///
+/// The helper is pure and idempotent.
+pub fn supervisor_io_error(
+    context: &str,
+    process_id: u32,
+    error: &std::io::Error,
+) -> PlatformError {
+    PlatformError::new(
+        ErrorCode::Fatal,
+        format!("{context} failed for process {process_id}: {error}"),
+    )
+}
+
+fn supervisor_path_io_error(context: &str, path: &Path, error: &std::io::Error) -> PlatformError {
+    PlatformError::new(
+        ErrorCode::Fatal,
+        format!("{context} failed for {}: {error}", path.display()),
+    )
+}
+
+#[path = "excel_save_helper_supervisor_recovery.rs"]
+mod recovery;
+
+pub use recovery::{RecoveryAction, RecoveryProcessState, decide_recovery_action};
+
+#[cfg(test)]
+#[path = "excel_save_helper_supervisor_tests.rs"]
+mod tests;
