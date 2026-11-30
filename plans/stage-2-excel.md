@@ -1,6 +1,6 @@
 # 阶段 2 — Excel L1 COM + Adapter 规范化
 
-> 周期 6~8 周　状态：**InProgress（2026-11-30）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 已完成；ADR-0113 已 Accepted（2026-11-30）。
+> 周期 6~8 周　状态：**InProgress（2026-11-30）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 已完成；ADR-0113 已 Accepted（2026-11-30）；TASK-426 契约冲突审计 Review（`DRIFT-426-1`）。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
 > TASK-372 真实 Excel
@@ -190,6 +190,7 @@
 | 6m helper process handshake | **TASK-423 ✅** | Windows platform / helper process + IPC | `tasks/TASK-423-excel-helper-ipc-handshake.md` | Done：独立 `assistant-excel-save-helper` binary 复用 `assistant-ipc` NamedPipe/framing/token，完成真实握手；5 个库内真实进程用例 + 6 个 binary 用例覆盖错误 Host/token、10 组参数边界、accept timeout、4/5 稳定退出码及实际 binary PID/creation FILETIME/path 捕获；platform lib 206 passed / 8 ignored，workspace/doctest、fmt/clippy 与 Linux/macOS target clippy 通过；PR #905 checks 22（21 success + 1 skipped），merge `9a719f8` / main CI `46377225721` success；不实现控制消息/COM/journal/ToolBus/tools.json/rollback/assembly |
 | 6n helper control journal | **TASK-424 ✅** | Windows platform / helper control contract | `tasks/TASK-424-excel-helper-control-journal.md` | Done：schema v1 封闭 control envelope、start-session 受信身份绑定与 create-new phase journal 已过 6 个专项测试及全量门禁；PR #907 checks 11/11 success，merge `5c465a3`，main CI `46392690152` success；仍不接 production control loop、Host launch/recovery、COM save 或 Tool surface |
 | 6o Host launch/recovery | **TASK-425 ✅** | Windows platform / helper Host supervisor | `tasks/TASK-425-excel-save-helper-host-supervisor.md` | Done: test-only Host launch, complete helper identity, bounded reap, and journal recovery decision; PR #915 checks 11/11, merge `b13b74d`, main CI `46454516318` success; no Excel/COM or production surface |
+| 6p contract audit | **TASK-426 Review** | Windows platform / contract audit | `tasks/TASK-426-excel-helper-control-recovery-contract.md` | Review：确认 TASK-424 phase journal 缺 `excel_identity` / `workbook_path`，与 TASK-425 exact-field recovery parser 不兼容；`DRIFT-426-1` 等待 ADR/spec 裁决，不改产品代码 |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 
