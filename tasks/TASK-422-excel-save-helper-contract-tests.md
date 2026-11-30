@@ -1,6 +1,6 @@
 # TASK-422 Excel T2.2 save-helper contract model
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper contract test
 
 ---
@@ -73,7 +73,7 @@ git diff --check
 - [ ] payload/request/task/session/identity/pipe nonce 边界测试通过。
 - [ ] Host/helper crash recovery 在身份匹配与不匹配时均 fail-closed。
 - [ ] 仅改 test-only 代码与治理文档；production Excel surface 仍为空。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ---
 
@@ -162,7 +162,10 @@ Excel-only-live 分支。三次 review 又补上经 `accept` 的过期请求状�
 
 ### 8. 外部证据
 
-- PR / CI / merge / main CI 待回填。
+- PR #903 checks 22（21 success + 1 skipped），最终独立 review no P0-P2；
+  merge `986ce783e00edeb9daab496b7b5127e5c3aaff89`。
+- post-merge main CI `46364477471` success；Windows、Ubuntu、macOS、cargo deny 与
+  desktop-ui 全部通过。
 
 ### 9. 给审阅者的关注点
 
