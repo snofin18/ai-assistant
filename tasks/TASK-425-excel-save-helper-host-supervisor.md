@@ -1,6 +1,6 @@
 # TASK-425 Excel T2.2 helper Host launch and recovery supervisor
 
-- 状态：**InProgress**
+- 状态：**Review**
 - 阶段：Stage 2 Excel T2.2 / helper Host integration
 
 ---
