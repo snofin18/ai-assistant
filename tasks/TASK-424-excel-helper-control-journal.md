@@ -1,6 +1,6 @@
 # TASK-424 Excel T2.2 helper control envelope and phase journal
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper control protocol
 
 ---
@@ -147,7 +147,8 @@ git diff --check
   memory-counts / adr-index`：均为 0 error、verdict PASSED。
 - `pnpm lint` / `pnpm typecheck` / `pnpm test`（`apps/desktop-ui`）：PASSED，
   Node 90 passed、Vitest 5 passed。
-- PR/CI/merge/main CI：待回填。
+- PR #907 checks 11/11 success；merge `5c465a39c07ebc782a39037011df825f107a7557`；
+  post-merge main CI `46392690152` success。
 
 ### 4. DoD 逐条核对
 
@@ -156,7 +157,7 @@ git diff --check
 - [x] 状态机失败不推进相位、不消费 request id；成功请求写入对应 phase journal。
 - [x] journal 使用 create-new、fsync、唯一文件名，并锁定每 session 8 文件硬上限。
 - [x] 不启动 Excel/COM/GUI；public API、protocol schema、依赖和 production surface 零变化。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
