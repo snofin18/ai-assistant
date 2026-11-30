@@ -150,6 +150,12 @@
   真实子进程测试捕获 PID、creation FILETIME、executable path，并覆盖错误 Host、
   错误 token、无效参数与二进制成功握手。该骨架不启动 Excel/COM，不实现控制消息、
   journal、save/rollback 或 production Tool surface。
+- **Excel save-helper control envelope / phase journal 仍是 test-only contract**
+  （TASK-424）：私有模块用仓库既有有界 JSON parser 验证七个封闭 message kind、
+  start-session 受信 helper identity 绑定和六相位 journal；journal 使用 create-new、
+  fsync 与每 session 8 文件硬上限。该模块不接 production control loop、不启动
+  Host/helper/Excel/COM，也不增加 ToolBus、`tools.json`、rollback 或 assembly surface；
+  Host launch/recovery 与真实崩溃验收仍待后续卡。
 - **UIPI（完整性级别）**：目标进程完整性级别高于本进程时，`ElementFromHandle` 等调用返回
   `E_ACCESSDENIED` → `PlatformPermission`。**不**自动提权、**不**绕过。
 - **无缓存**：每次属性读都是一次跨进程 COM 调用（**未使用** `IUIAutomationCacheRequest`）。

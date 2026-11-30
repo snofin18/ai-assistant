@@ -1,0 +1,473 @@
+//! Test-only control envelope and durable phase journal for the Excel save helper.
+//!
+//! Responsibilities:
+//! - parse and encode the closed ADR-0113 control-message JSON shape;
+//! - bind `start_session` to a trusted helper process identity;
+//! - publish each accepted lifecycle phase with create-new file semantics.
+//!
+//! Boundaries:
+//! - no process launch, `NamedPipe` control loop, Excel, COM, save, or rollback;
+//! - no public API or production surface;
+//! - no generic operation or arbitrary COM member dispatch.
+//!
+//! Invariants:
+//! 1. message fields are exact and bounded before state changes;
+//! 2. a phase journal is durable before the in-memory phase advances;
+//! 3. one session can retain at most eight phase journal files.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
+
+use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
+
+use crate::cdp::{JsonValue, empty_object, encode, object, parse, string, unsigned};
+
+const CONTROL_SCHEMA_VERSION: u16 = 1;
+const MAX_REQUEST_ID_BYTES: usize = 64;
+const MAX_PIPE_NONCE_BYTES: usize = 128;
+const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
+const MAX_CONTROL_PAYLOAD_BYTES: usize = 262_144;
+const MAX_CONTROL_ENVELOPE_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES + 65_536;
+const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
+
+#[path = "excel_save_helper_control_journal.rs"]
+mod journal;
+
+use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, PhaseJournalStore, journal_io_error};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MessageKind {
+    StartSession,
+    OpenWritable,
+    ExecuteScalarSave,
+    Rollback,
+    Heartbeat,
+    Close,
+    Shutdown,
+}
+
+impl MessageKind {
+    fn parse(raw: &str) -> PlatformResult<Self> {
+        match raw {
+            "start_session" => Ok(Self::StartSession),
+            "open_writable" => Ok(Self::OpenWritable),
+            "execute_scalar_save" => Ok(Self::ExecuteScalarSave),
+            "rollback" => Ok(Self::Rollback),
+            "heartbeat" => Ok(Self::Heartbeat),
+            "close" => Ok(Self::Close),
+            "shutdown" => Ok(Self::Shutdown),
+            "run" | "exec" | "shell" | "powershell" | "macro" | "vba" | "raw_dispatch"
+            | "invoke_member" => Err(PlatformError::new(
+                ErrorCode::PolicyDenied,
+                format!("Excel save helper rejected forbidden operation: {raw}"),
+            )),
+            _ => Err(control_invalid(format!(
+                "unknown Excel save helper message kind: {raw}"
+            ))),
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::StartSession => "start_session",
+            Self::OpenWritable => "open_writable",
+            Self::ExecuteScalarSave => "execute_scalar_save",
+            Self::Rollback => "rollback",
+            Self::Heartbeat => "heartbeat",
+            Self::Close => "close",
+            Self::Shutdown => "shutdown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Starting,
+    Open,
+    Writing,
+    Saved,
+    Closing,
+    Terminal,
+}
+
+impl Phase {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Open => "open",
+            Self::Writing => "writing",
+            Self::Saved => "saved",
+            Self::Closing => "closing",
+            Self::Terminal => "terminal",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HelperIdentity {
+    process_id: u32,
+    start_time_100ns: u64,
+    executable_path: String,
+    pipe_nonce: String,
+}
+
+impl HelperIdentity {
+    fn validate(&self) -> PlatformResult<()> {
+        if self.process_id == 0
+            || self.start_time_100ns == 0
+            || self.executable_path.is_empty()
+            || self.executable_path.len() > MAX_EXECUTABLE_PATH_BYTES
+            || !Path::new(&self.executable_path).is_absolute()
+            || self.pipe_nonce.is_empty()
+            || self.pipe_nonce.len() > MAX_PIPE_NONCE_BYTES
+            || !self
+                .pipe_nonce
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(control_invalid(
+                "Excel save helper identity is incomplete or exceeds its bound",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ControlEnvelope {
+    schema_version: u16,
+    message_kind: MessageKind,
+    request_id: String,
+    task_id: u64,
+    session_id: u64,
+    request_deadline_utc: u64,
+    helper_identity: HelperIdentity,
+    payload: JsonValue,
+}
+
+impl ControlEnvelope {
+    fn parse(input: &[u8], now_utc: u64) -> PlatformResult<Self> {
+        if input.is_empty() || input.len() > MAX_CONTROL_ENVELOPE_BYTES {
+            return Err(control_invalid(
+                "Excel save helper control envelope is empty or exceeds its bound",
+            ));
+        }
+        let value = parse(input)?;
+        let fields = exact_object(
+            &value,
+            &[
+                "schema_version",
+                "message_kind",
+                "request_id",
+                "task_id",
+                "session_id",
+                "request_deadline_utc",
+                "helper_identity",
+                "payload",
+            ],
+            "Excel save helper control envelope",
+        )?;
+        let schema_version = u16::try_from(required_u64(fields, "schema_version")?)
+            .map_err(|_| control_invalid("Excel save helper schema version exceeds u16"))?;
+        let message_kind = MessageKind::parse(required_string(fields, "message_kind")?)?;
+        let request_id = required_string(fields, "request_id")?.to_owned();
+        let task_id = required_u64(fields, "task_id")?;
+        let session_id = required_u64(fields, "session_id")?;
+        let request_deadline_utc = required_u64(fields, "request_deadline_utc")?;
+        let helper_identity = parse_helper_identity(required_value(fields, "helper_identity")?)?;
+        let payload = required_value(fields, "payload")?.clone();
+        if payload.as_object().is_none() {
+            return Err(control_invalid(
+                "Excel save helper control payload must be a JSON object",
+            ));
+        }
+        let envelope = Self {
+            schema_version,
+            message_kind,
+            request_id,
+            task_id,
+            session_id,
+            request_deadline_utc,
+            helper_identity,
+            payload,
+        };
+        envelope.validate(now_utc)?;
+        Ok(envelope)
+    }
+
+    fn encode(&self) -> String {
+        encode(&object([
+            ("schema_version", unsigned(u64::from(self.schema_version))),
+            ("message_kind", string(self.message_kind.as_str())),
+            ("request_id", string(self.request_id.clone())),
+            ("task_id", unsigned(self.task_id)),
+            ("session_id", unsigned(self.session_id)),
+            ("request_deadline_utc", unsigned(self.request_deadline_utc)),
+            (
+                "helper_identity",
+                encode_helper_identity(&self.helper_identity),
+            ),
+            ("payload", self.payload.clone()),
+        ]))
+    }
+
+    fn validate(&self, now_utc: u64) -> PlatformResult<()> {
+        if self.schema_version != CONTROL_SCHEMA_VERSION {
+            return Err(control_invalid(
+                "Excel save helper schema version does not match",
+            ));
+        }
+        if self.task_id == 0 {
+            return Err(control_invalid(
+                "Excel save helper task id must be non-zero",
+            ));
+        }
+        if self.session_id == 0 {
+            return Err(control_invalid(
+                "Excel save helper session id must be non-zero",
+            ));
+        }
+        if self.request_id.is_empty()
+            || self.request_id.len() > MAX_REQUEST_ID_BYTES
+            || !self
+                .request_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(control_invalid(
+                "Excel save helper request id is empty, too long, or contains invalid bytes",
+            ));
+        }
+        if self.request_deadline_utc <= now_utc {
+            return Err(control_invalid("Excel save helper request has expired"));
+        }
+        if encode(&self.payload).len() > MAX_CONTROL_PAYLOAD_BYTES {
+            return Err(control_invalid(
+                "Excel save helper control payload exceeds its bound",
+            ));
+        }
+        self.helper_identity.validate()
+    }
+}
+
+fn encode_helper_identity(identity: &HelperIdentity) -> JsonValue {
+    object([
+        ("process_id", unsigned(u64::from(identity.process_id))),
+        ("start_time_100ns", unsigned(identity.start_time_100ns)),
+        ("executable_path", string(identity.executable_path.clone())),
+        ("pipe_nonce", string(identity.pipe_nonce.clone())),
+    ])
+}
+
+fn parse_helper_identity(value: &JsonValue) -> PlatformResult<HelperIdentity> {
+    let fields = exact_object(
+        value,
+        &[
+            "process_id",
+            "start_time_100ns",
+            "executable_path",
+            "pipe_nonce",
+        ],
+        "Excel save helper identity",
+    )?;
+    let process_id = u32::try_from(required_u64(fields, "process_id")?)
+        .map_err(|_| control_invalid("Excel save helper process id exceeds u32"))?;
+    let identity = HelperIdentity {
+        process_id,
+        start_time_100ns: required_u64(fields, "start_time_100ns")?,
+        executable_path: required_string(fields, "executable_path")?.to_owned(),
+        pipe_nonce: required_string(fields, "pipe_nonce")?.to_owned(),
+    };
+    identity.validate()?;
+    Ok(identity)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BoundSession {
+    schema_version: u16,
+    task_id: u64,
+    session_id: u64,
+    helper_identity: HelperIdentity,
+}
+
+impl BoundSession {
+    fn from_envelope(envelope: &ControlEnvelope) -> Self {
+        Self {
+            schema_version: envelope.schema_version,
+            task_id: envelope.task_id,
+            session_id: envelope.session_id,
+            helper_identity: envelope.helper_identity.clone(),
+        }
+    }
+
+    fn matches(&self, envelope: &ControlEnvelope) -> bool {
+        self.schema_version == envelope.schema_version
+            && self.task_id == envelope.task_id
+            && self.session_id == envelope.session_id
+            && self.helper_identity == envelope.helper_identity
+    }
+}
+
+struct ControlSession {
+    phase: Phase,
+    trusted_helper_identity: HelperIdentity,
+    bound_session: Option<BoundSession>,
+    accepted_request_ids: VecDeque<String>,
+    journal: PhaseJournalStore,
+}
+
+impl ControlSession {
+    fn new(
+        trusted_helper_identity: HelperIdentity,
+        journal: PhaseJournalStore,
+    ) -> PlatformResult<Self> {
+        trusted_helper_identity.validate()?;
+        Ok(Self {
+            phase: Phase::Starting,
+            trusted_helper_identity,
+            bound_session: None,
+            accepted_request_ids: VecDeque::new(),
+            journal,
+        })
+    }
+
+    fn accept(&mut self, envelope: &ControlEnvelope, now_utc: u64) -> PlatformResult<Phase> {
+        envelope.validate(now_utc)?;
+        if self
+            .accepted_request_ids
+            .iter()
+            .any(|accepted| accepted == &envelope.request_id)
+        {
+            return Err(control_invalid(format!(
+                "duplicate Excel save helper request id: {}",
+                envelope.request_id
+            )));
+        }
+        if self.accepted_request_ids.len() >= MAX_ACCEPTED_REQUEST_IDS {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "Excel save helper request-id window is full",
+            ));
+        }
+        match (envelope.message_kind, self.bound_session.as_ref()) {
+            (MessageKind::StartSession, None) if self.phase == Phase::Starting => {}
+            (MessageKind::StartSession, _) => {
+                return Err(control_invalid(
+                    "Excel save helper start_session is only valid once at starting",
+                ));
+            }
+            (_, Some(session)) if session.matches(envelope) => {}
+            (_, Some(_)) => {
+                return Err(control_invalid(
+                    "Excel save helper request drifted from its bound session identity",
+                ));
+            }
+            (_, None) => {
+                return Err(control_invalid(
+                    "Excel save helper request arrived before start_session",
+                ));
+            }
+        }
+        if envelope.helper_identity != self.trusted_helper_identity {
+            return Err(control_invalid(
+                "Excel save helper request identity does not match the trusted IPC peer",
+            ));
+        }
+
+        let next_phase = transition(self.phase, envelope.message_kind)?;
+        let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
+        for phase in phases {
+            self.journal.publish(phase, envelope, now_utc)?;
+        }
+        if envelope.message_kind == MessageKind::StartSession {
+            self.bound_session = Some(BoundSession::from_envelope(envelope));
+        }
+        self.phase = next_phase;
+        self.accepted_request_ids
+            .push_back(envelope.request_id.clone());
+        Ok(next_phase)
+    }
+}
+
+fn phases_to_publish(current: Phase, kind: MessageKind, next: Phase) -> Vec<Phase> {
+    match (current, kind) {
+        (Phase::Starting, MessageKind::StartSession) => vec![Phase::Starting, Phase::Open],
+        (_, MessageKind::Heartbeat) => Vec::new(),
+        _ => vec![next],
+    }
+}
+
+fn transition(current: Phase, kind: MessageKind) -> PlatformResult<Phase> {
+    if kind == MessageKind::Heartbeat {
+        return if current == Phase::Terminal {
+            Err(control_invalid(
+                "Excel save helper received a request after terminal",
+            ))
+        } else {
+            Ok(current)
+        };
+    }
+    match (current, kind) {
+        (Phase::Starting, MessageKind::StartSession) => Ok(Phase::Open),
+        (Phase::Open, MessageKind::OpenWritable) => Ok(Phase::Writing),
+        (Phase::Writing, MessageKind::ExecuteScalarSave) => Ok(Phase::Saved),
+        (Phase::Saved, MessageKind::Rollback | MessageKind::Close) => Ok(Phase::Closing),
+        (Phase::Closing, MessageKind::Shutdown) => Ok(Phase::Terminal),
+        (Phase::Terminal, _) => Err(control_invalid(
+            "Excel save helper received a request after terminal",
+        )),
+        _ => Err(control_invalid(format!(
+            "invalid Excel save helper transition: {current:?} -> {kind:?}"
+        ))),
+    }
+}
+
+fn exact_object<'value>(
+    value: &'value JsonValue,
+    expected: &[&str],
+    context: &str,
+) -> PlatformResult<&'value BTreeMap<String, JsonValue>> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| control_invalid(format!("{context} must be a JSON object")))?;
+    if fields.len() != expected.len() || expected.iter().any(|field| !fields.contains_key(*field)) {
+        return Err(control_invalid(format!(
+            "{context} does not match its exact field set"
+        )));
+    }
+    Ok(fields)
+}
+
+fn required_value<'value>(
+    fields: &'value BTreeMap<String, JsonValue>,
+    field: &str,
+) -> PlatformResult<&'value JsonValue> {
+    fields
+        .get(field)
+        .ok_or_else(|| control_invalid(format!("missing Excel save helper field: {field}")))
+}
+
+fn required_string<'value>(
+    fields: &'value BTreeMap<String, JsonValue>,
+    field: &str,
+) -> PlatformResult<&'value str> {
+    required_value(fields, field)?
+        .as_str()
+        .ok_or_else(|| control_invalid(format!("Excel save helper field is not a string: {field}")))
+}
+
+fn required_u64(fields: &BTreeMap<String, JsonValue>, field: &str) -> PlatformResult<u64> {
+    required_value(fields, field)?.as_u64().ok_or_else(|| {
+        control_invalid(format!(
+            "Excel save helper field is not an unsigned integer: {field}"
+        ))
+    })
+}
+
+fn control_invalid(message: impl Into<String>) -> PlatformError {
+    PlatformError::new(ErrorCode::ToolInvalidArgs, message)
+}
+
+#[cfg(test)]
+#[path = "excel_save_helper_control_tests.rs"]
+mod tests;

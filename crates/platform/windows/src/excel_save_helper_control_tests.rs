@@ -1,0 +1,333 @@
+//! Tests for the private Excel save-helper control envelope and phase journal.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use assistant_platform_api::{ErrorCode, PlatformResult};
+
+use super::*;
+
+static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
+
+struct TestRoot {
+    path: PathBuf,
+}
+
+impl TestRoot {
+    fn new() -> PlatformResult<Self> {
+        let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "assistant-task424-tests-{}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path)
+            .map_err(|error| journal_io_error("create test journal root", &path, &error))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TestRoot {
+    fn drop(&mut self) {
+        if fs::remove_dir_all(&self.path).is_err() {
+            // Test cleanup remains best effort after assertions complete.
+        }
+    }
+}
+
+fn helper_identity() -> HelperIdentity {
+    HelperIdentity {
+        process_id: 41,
+        start_time_100ns: 4_100,
+        executable_path: r"C:\helper\assistant-excel-save-helper.exe".to_owned(),
+        pipe_nonce: "nonce-41".to_owned(),
+    }
+}
+
+fn envelope(kind: MessageKind, request_id: &str) -> ControlEnvelope {
+    ControlEnvelope {
+        schema_version: CONTROL_SCHEMA_VERSION,
+        message_kind: kind,
+        request_id: request_id.to_owned(),
+        task_id: 7,
+        session_id: 9,
+        request_deadline_utc: 2_000,
+        helper_identity: helper_identity(),
+        payload: object([("operation", string(kind.as_str()))]),
+    }
+}
+
+fn session(root: &Path) -> PlatformResult<ControlSession> {
+    ControlSession::new(
+        helper_identity(),
+        PhaseJournalStore::new(root.to_path_buf())?,
+    )
+}
+
+fn journal_files(root: &Path) -> PlatformResult<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let entries = fs::read_dir(root)
+        .map_err(|error| journal_io_error("read test journal root", root, &error))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| journal_io_error("read test journal entry", root, &error))?;
+        paths.push(entry.path());
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn phase_names(root: &Path) -> PlatformResult<BTreeSet<String>> {
+    let mut phases = BTreeSet::new();
+    for path in journal_files(root)? {
+        let content = fs::read(&path)
+            .map_err(|error| journal_io_error("read test journal", &path, &error))?;
+        let value = parse(&content)?;
+        let phase = value
+            .get("phase")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| control_invalid("journal phase is missing"))?;
+        phases.insert(phase.to_owned());
+    }
+    Ok(phases)
+}
+
+#[test]
+fn test_control_envelope_round_trip_and_closed_message_set() -> PlatformResult<()> {
+    let kinds = [
+        MessageKind::StartSession,
+        MessageKind::OpenWritable,
+        MessageKind::ExecuteScalarSave,
+        MessageKind::Rollback,
+        MessageKind::Heartbeat,
+        MessageKind::Close,
+        MessageKind::Shutdown,
+    ];
+    for kind in kinds {
+        let encoded = envelope(kind, kind.as_str()).encode();
+        let parsed = ControlEnvelope::parse(encoded.as_bytes(), 100)?;
+        assert_eq!(parsed.message_kind, kind);
+        assert_eq!(parsed.helper_identity, helper_identity());
+    }
+    let valid = envelope(MessageKind::Heartbeat, "forbidden").encode();
+    for forbidden in [
+        "run",
+        "exec",
+        "shell",
+        "powershell",
+        "macro",
+        "vba",
+        "raw_dispatch",
+        "invoke_member",
+    ] {
+        let changed = valid.replace("\"heartbeat\"", &format!("\"{forbidden}\""));
+        assert!(matches!(
+            ControlEnvelope::parse(changed.as_bytes(), 100),
+            Err(error) if error.code() == ErrorCode::PolicyDenied
+        ));
+    }
+    let unknown = valid.replace("\"heartbeat\"", "\"unknown\"");
+    assert!(matches!(
+        ControlEnvelope::parse(unknown.as_bytes(), 100),
+        Err(error) if error.code() == ErrorCode::ToolInvalidArgs
+    ));
+    Ok(())
+}
+
+#[test]
+fn test_control_envelope_fields_and_payload_are_exact_and_bounded() -> PlatformResult<()> {
+    let mut extra = envelope(MessageKind::Heartbeat, "extra").encode();
+    extra.truncate(
+        extra
+            .rfind('}')
+            .ok_or_else(|| control_invalid("missing JSON terminator"))?,
+    );
+    extra.push_str(",\"unexpected\":1}");
+    assert!(ControlEnvelope::parse(extra.as_bytes(), 100).is_err());
+
+    let missing = envelope(MessageKind::Heartbeat, "missing")
+        .encode()
+        .replace(",\"request_id\":\"missing\"", "");
+    assert!(ControlEnvelope::parse(missing.as_bytes(), 100).is_err());
+
+    let invalid_cases = vec![
+        ControlEnvelope {
+            schema_version: CONTROL_SCHEMA_VERSION + 1,
+            ..envelope(MessageKind::Heartbeat, "schema")
+        },
+        ControlEnvelope {
+            task_id: 0,
+            ..envelope(MessageKind::Heartbeat, "task")
+        },
+        ControlEnvelope {
+            session_id: 0,
+            ..envelope(MessageKind::Heartbeat, "session")
+        },
+        ControlEnvelope {
+            request_id: String::new(),
+            ..envelope(MessageKind::Heartbeat, "request")
+        },
+        ControlEnvelope {
+            request_id: "bad!id".to_owned(),
+            ..envelope(MessageKind::Heartbeat, "request")
+        },
+        ControlEnvelope {
+            request_deadline_utc: 100,
+            ..envelope(MessageKind::Heartbeat, "deadline")
+        },
+        ControlEnvelope {
+            helper_identity: HelperIdentity {
+                process_id: 0,
+                ..helper_identity()
+            },
+            ..envelope(MessageKind::Heartbeat, "identity")
+        },
+    ];
+    for invalid in invalid_cases {
+        assert!(invalid.validate(100).is_err());
+    }
+
+    let empty_payload_size = encode(&empty_object()).len();
+    let exact_padding = MAX_CONTROL_PAYLOAD_BYTES
+        .checked_sub(encode(&object([("blob", string(""))])).len())
+        .ok_or_else(|| control_invalid("payload overhead exceeds bound"))?;
+    let exact_payload = object([("blob", string("x".repeat(exact_padding)))]);
+    assert_eq!(encode(&exact_payload).len(), MAX_CONTROL_PAYLOAD_BYTES);
+    let exact = ControlEnvelope {
+        payload: exact_payload,
+        ..envelope(MessageKind::Heartbeat, "payload-max")
+    };
+    assert!(exact.validate(100).is_ok());
+    let parsed = ControlEnvelope::parse(exact.encode().as_bytes(), 100);
+    assert!(parsed.is_ok());
+
+    let oversized = ControlEnvelope {
+        payload: object([("blob", string("x".repeat(MAX_CONTROL_PAYLOAD_BYTES)))]),
+        ..envelope(MessageKind::Heartbeat, "payload-over")
+    };
+    assert!(oversized.validate(100).is_err());
+    assert!(empty_payload_size < MAX_CONTROL_PAYLOAD_BYTES);
+    Ok(())
+}
+
+#[test]
+fn test_start_session_binds_trusted_identity_and_rejects_drift() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    let start = envelope(MessageKind::StartSession, "start");
+    assert_eq!(session.accept(&start, 100)?, Phase::Open);
+    assert_eq!(session.accepted_request_ids.len(), 1);
+
+    let drifted_helper = HelperIdentity {
+        process_id: 42,
+        ..helper_identity()
+    };
+    let drifted = [
+        ControlEnvelope {
+            schema_version: CONTROL_SCHEMA_VERSION + 1,
+            ..envelope(MessageKind::OpenWritable, "schema")
+        },
+        ControlEnvelope {
+            task_id: 8,
+            ..envelope(MessageKind::OpenWritable, "task")
+        },
+        ControlEnvelope {
+            session_id: 10,
+            ..envelope(MessageKind::OpenWritable, "session")
+        },
+        ControlEnvelope {
+            helper_identity: drifted_helper,
+            ..envelope(MessageKind::OpenWritable, "helper")
+        },
+        envelope(MessageKind::StartSession, "restart"),
+        envelope(MessageKind::StartSession, "start"),
+    ];
+    for invalid in drifted {
+        assert!(session.accept(&invalid, 100).is_err());
+        assert_eq!(session.phase, Phase::Open);
+        assert_eq!(session.accepted_request_ids.len(), 1);
+    }
+    assert_eq!(
+        session.accept(&envelope(MessageKind::OpenWritable, "open"), 100)?,
+        Phase::Writing
+    );
+    Ok(())
+}
+
+#[test]
+fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    for (kind, id, expected) in [
+        (MessageKind::StartSession, "start", Phase::Open),
+        (MessageKind::OpenWritable, "open", Phase::Writing),
+        (MessageKind::ExecuteScalarSave, "save", Phase::Saved),
+        (MessageKind::Close, "close", Phase::Closing),
+        (MessageKind::Shutdown, "shutdown", Phase::Terminal),
+    ] {
+        assert_eq!(session.accept(&envelope(kind, id), 100)?, expected);
+    }
+    let files = journal_files(&root.path)?;
+    assert_eq!(files.len(), 6);
+    let phases = phase_names(&root.path)?;
+    let expected = [
+        "starting", "open", "writing", "saved", "closing", "terminal",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(phases, expected);
+    assert!(session.journal.published_count <= MAX_ACTIVE_JOURNALS_PER_SESSION);
+    Ok(())
+}
+
+#[test]
+fn test_invalid_transition_and_journal_failure_do_not_advance() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    assert!(
+        session
+            .accept(&envelope(MessageKind::Shutdown, "skip"), 100)
+            .is_err()
+    );
+    assert_eq!(session.phase, Phase::Starting);
+    assert!(session.accepted_request_ids.is_empty());
+
+    fs::remove_dir(&root.path)
+        .map_err(|error| journal_io_error("remove test journal root", &root.path, &error))?;
+    let failure = session.accept(&envelope(MessageKind::StartSession, "start"), 100);
+    assert!(matches!(
+        failure,
+        Err(error) if error.code() == ErrorCode::Fatal
+    ));
+    assert_eq!(session.phase, Phase::Starting);
+    assert!(session.accepted_request_ids.is_empty());
+    assert!(session.bound_session.is_none());
+    Ok(())
+}
+
+#[test]
+fn test_phase_journal_limit_is_hard_and_fail_closed() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut journal = PhaseJournalStore::new(root.path.clone())?;
+    for index in 0..MAX_ACTIVE_JOURNALS_PER_SESSION {
+        let id = format!("journal-{index}");
+        journal.publish(Phase::Open, &envelope(MessageKind::OpenWritable, &id), 100)?;
+    }
+    let overflow = journal.publish(
+        Phase::Open,
+        &envelope(MessageKind::OpenWritable, "overflow"),
+        100,
+    );
+    assert!(matches!(
+        overflow,
+        Err(error) if error.code() == ErrorCode::Fatal
+    ));
+    assert_eq!(journal.published_count, MAX_ACTIVE_JOURNALS_PER_SESSION);
+    assert_eq!(
+        journal_files(&root.path)?.len(),
+        MAX_ACTIVE_JOURNALS_PER_SESSION
+    );
+    Ok(())
+}
