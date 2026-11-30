@@ -1,8 +1,8 @@
 # spec: Excel T2.2 production save helper workflow
 
-> 状态：**Draft**（2026-11-30，TASK-421；依赖 ADR-0113 Proposed）
-> 定位：production save helper process 的契约草案，不是已批准实现。
-> 禁止在契约批准与实现卡完成前填写 production `tools.json`、ToolBus 或 assembly。
+> 状态：**Accepted**（2026-11-30，TASK-421；依赖 ADR-0113 Accepted；人类明确批准）
+> 定位：production save helper process 的已接受实现契约，不代表 helper 已实现。
+> 禁止在实现卡、真实崩溃验收和 production gate 完成前填写 production `tools.json`、ToolBus 或 assembly。
 
 ## 1. 范围
 
@@ -199,12 +199,12 @@ Recovery supervisor：
 
 ## 10. Production gate
 
-本 spec 为 Draft 时：
+本 spec 已 Accepted；在 production gate 完成前：
 
 - production `tools.json` 保持空；
 - ToolBus、rollback recipe、assembly 零注册；
 - 不得创建模型可见 `excel.*` Tool；
 - 不得用 fake/unit/test-only 证据替代真实 crash acceptance。
 
-只有 ADR-0113 转 Accepted、spec 转 Accepted、实现卡和独立 review 全部完成后，
-才允许另开 production assembly 卡。
+ADR-0113 和本 spec 已 Accepted；只有实现卡、真实崩溃验收、digest/process/incident
+证据与独立 review 全部完成后，才允许另开 production assembly 卡。

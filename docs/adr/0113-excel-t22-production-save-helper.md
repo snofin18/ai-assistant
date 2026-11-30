@@ -1,6 +1,6 @@
 # ADR-0113: Excel T2.2 production save helper-process boundary
 
-状态：**Proposed**（2026-11-30，TASK-421）
+状态：**Accepted**（2026-11-30 人类明确批准；TASK-421）
 日期：2026-11-30
 Clarifies：ADR-0108、ADR-0110、ADR-0111
 Supersedes：—
@@ -93,5 +93,6 @@ recipe 和 assembly：
 
 ## 验证
 
-ADR 的生效前提和门禁由 `docs/spec/excel-t22-production-save-workflow.md` 固定；
-本 ADR 只提出 Proposed 决策，不授权任何 production 代码或 Tool 注册。
+ADR 的生效前提和门禁由 `docs/spec/excel-t22-production-save-workflow.md` 固定。
+本 ADR 已接受为长期 production save 边界，但实现仍需独立卡、真实崩溃验收和
+production gate；本 ADR 不直接授权 production `tools.json`、ToolBus 或 assembly 注册。

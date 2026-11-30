@@ -347,3 +347,7 @@
 ## 2026-11-25 追加（ADR-0112，Accepted）
 
 - [2026-11-25][DECISION][src:ADR-0112，TASK-401 后续批准范围；TASK-402] **Excel T2.1 完整只读面留在 platform-windows，agent-core 只做领域映射**：平台 handle 增加 owned identity、workbook/worksheet/named-range/calculation snapshot、value2/formula/text range、deterministic metadata fingerprint 与 ownership verification；所有结果必须是自包含数据，不返回 IDispatch。range 超过 4096 cells 或 metadata 超过硬上限必须失败，不截断；A1 上限与领域 parser 一致为 XFD1048576。fingerprint 不代表文件 digest，sheet-scoped name 无法可靠解析时必须失败。生产 tools/ToolBus/rollback/assembly 继续为空。
+
+## 2026-11-30 追加（ADR-0113，Accepted）
+
+- [2026-11-30][DECISION][src:ADR-0113，人类明确批准；TASK-421] **Excel T2.2 production save 采用独立 helper process**：每个 save task 最多一个 helper、一个 Excel application；IPC 只允许本地带 nonce 的 NamedPipe、认证 framing 与封闭消息集；helper/Excel 都必须用 PID + creation FILETIME + executable path 校验，journal 仓库外有界并保持 `starting -> open -> writing -> saved -> closing -> terminal`；Host/helper crash 先读 journal 与身份再恢复或终止。本 ADR 只批准长期契约，不授权 helper、IPC、COM save、ToolBus、`tools.json`、rollback 或 assembly 实现；真实崩溃验收与 production gate 未完成前 production Excel surface 继续 NO-GO。
