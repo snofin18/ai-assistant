@@ -762,4 +762,8 @@ mod tests;
 mod write_acceptance;
 
 #[cfg(test)]
+#[path = "excel_save_helper_contract.rs"]
+mod excel_save_helper_contract;
+
+#[cfg(test)]
 pub(crate) use write_acceptance::ExcelScalarValue;
