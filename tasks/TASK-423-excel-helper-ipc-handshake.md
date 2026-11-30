@@ -1,6 +1,6 @@
 # TASK-423 Excel T2.2 helper process handshake
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper process + IPC
 
 ---
@@ -83,7 +83,7 @@ git diff --check
 - [x] 子进程 PID、creation FILETIME、executable path 完整捕获，成功/失败均被 reap。
 - [x] 非 Windows 目标明确失败，不引入隐藏平台能力。
 - [x] 不实现控制消息/COM/journal save；production Tool surface 仍为空。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ---
 
@@ -151,7 +151,7 @@ git diff --check
 - [x] 子进程 PID、creation FILETIME、executable path 完整捕获，成功/失败均被 reap。
 - [x] 非 Windows 目标明确失败，不引入隐藏平台能力。
 - [x] 不实现控制消息/COM/journal save；production Tool surface 仍为空。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -173,7 +173,9 @@ git diff --check
 
 ### 8. 外部证据
 
-- PR / CI / merge / main CI 待回填。
+- PR #905 checks 22（21 success + 1 skipped）；merge
+  `9a719f8bf2f1829c46d3af47e42d6e2925351802`；post-merge main CI
+  `46377225721` success。
 
 ### 9. 给审阅者的关注点
 
