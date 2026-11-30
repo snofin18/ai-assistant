@@ -74,6 +74,9 @@ pub mod excel_com_runner;
 #[cfg(any(windows, test))]
 pub(crate) mod excel_process;
 #[cfg(all(test, windows))]
+#[path = "excel_save_helper_control.rs"]
+mod excel_save_helper_control;
+#[cfg(all(test, windows))]
 #[path = "excel_save_helper_handshake_tests.rs"]
 mod excel_save_helper_handshake_tests;
 #[cfg(all(test, windows))]

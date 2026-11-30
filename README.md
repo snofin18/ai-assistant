@@ -7,7 +7,7 @@ Photoshop…）：模型负责理解与规划，所有动作都通过**注册的
 > **TASK-047 Done（2026-10-20）**：Stage 1b Paint integration 审计结论为技术 **GO**、行政 **条件 GO**；T3.1/T3.2/T3.3 真机合计 **30/30**，六类 `platform/api` 扩展全部 ADR-gated，未出现 Paint 专用 trait。
 > **TASK-046 Done（2026-10-20）**：Paint T3.3 绘制 → `Ctrl+Z` → pre snapshot 像素回滚真机 **10/10 passed**；单次矩形 drag 实测 **1 个 undo step**，no-op undo 显式失败，并修复隐藏 WinUI flyout 被误判为未保存模态框。
 > **TASK-362 Done（2026-11-11）**：升级 `rmcp 3.9.0` 与 `rusqlite 0.41.1` / `libsqlite3-sys 0.39.1`，清除四个新增 RUSTSEC advisory；workspace MSRV 提升到 Rust 1.89，PR #707 与 post-merge main CI 全绿。
-> 状态：**阶段 2（Excel L1 COM + Adapter 规范化）InProgress**；Stage 1 已 closeout；TASK-423 Done，独立 save helper 已完成真实 NamedPipe 认证握手；ADR-0113 / spec Accepted，但 helper 控制消息、COM save、journal、recovery 与 production surface 尚未实现，`tools.json`/ToolBus/rollback/assembly 继续 NO-GO。
+> 状态：**阶段 2（Excel L1 COM + Adapter 规范化）InProgress**；Stage 1 已 closeout；TASK-424 Review，helper control envelope、start-session 受信身份绑定与有界 phase journal 已实现私有合同；ADR-0113 / spec Accepted，但 production control loop、COM save、Host recovery 与 production surface 尚未实现，`tools.json`/ToolBus/rollback/assembly 继续 NO-GO。
 > **TASK-401 Done（2026-11-25）**：ADR-0111 冻结 `platform-windows` 窄公共 `ExcelComRunner` 边界；公开 create/PID/read-only `.xlsx` open/active-sheet text/close/shutdown，COM 状态不跨线程。人工真实 COM 单工作簿验收通过，文件 digest 不变、最终 `EXCEL.EXE=0`；PR #851 merge `c629434` / main CI `45533518843` success，生产 ToolBus 与 `tools.json` 仍未注册。
 > **TASK-395 Done（2026-11-24）**：Excel T2.1 fake runtime、session registry、parser 与四个纯逻辑 handler 已通过 27 个专项测试；ADR-0109 / TASK-397 提供无损 typed `HandlerFailure`，TASK-398 已完成四个私有 `ToolHandler` 包装。按 ADR-0110，下一步先完成真实 COM、人类在场单次 `.xlsx` 与重复收敛，最后才做 production `tools.json`/ToolBus registration。
 > **TASK-395 round 3（2026-11-23）**：复核轮次门禁为 PASSED（`existing=2`、`next_round=3`、`N_auto=2`）；状态/漂移证据 PR #815 merge `27761bb` / main CI `45218038608` success。`DRIFT-395-2` 已由 TASK-396 运行日收口并保留历史记录。
@@ -97,6 +97,8 @@ Photoshop…）：模型负责理解与规划，所有动作都通过**注册的
 ---
 
 ## 当前阶段
+
+> **TASK-424 Review（2026-11-30 helper control envelope / phase journal）**：新增私有 schema v1 exact-field control envelope、七个封闭 message kind、256 KiB payload 边界、start-session 受信 helper identity 绑定和 create-new/fsync phase journal；每 session 最多 8 个 journal。6 个专项测试、platform lib 212 passed / 8 ignored、workspace/doctest、fmt/clippy 与 Linux/macOS target clippy 通过。production control loop、Host launch/recovery、Excel/COM save 与 Tool surface 仍未开放。
 
 > **TASK-416 Done（2026-11-27 automation governance）**：automation prompt 现已强制包含 `round_file / round_pr / round_merge / round_main_ci` 与“未落地 round 禁止自删”；建后必须逐字核对 `automation.toml`。近期十槽统计支持五槽使用 3h30 间隔，`~/.codex/automations` 的两个孤儿目录已清理，运行时控制文件保留。PR #890 merge `a68cd30`，main CI `45926038066` 最终 success。
 > **TASK-417 Done（2026-11-27 platform test hardening）**：Excel worker reap deadline 测试改用 release/done channel，避免 macOS 调度竞态；1 ms deadline 的 `Fatal` 断言保留，定向 full-path 循环 50/50、workspace/doctest、fmt/clippy 全绿。PR #891 merge `16fa002`，main CI `45928771460` success。
@@ -486,6 +488,8 @@ codegen --check(#7) / deny / build / hygiene / spike-deny(#8b) / doc-consistency
 ---
 
 ## 最近进展
+
+**2026-11-30 TASK-424 Review（Excel T2.2 helper control envelope and phase journal）**：新增 test-only、private 的 schema v1 control envelope，使用仓库既有有界 JSON parser 校验 exact field set、七个封闭 message kind、禁止 operation、request/task/session/deadline、helper identity 与 256 KiB payload；`start_session` 必须匹配受信 IPC peer identity，后续任何 schema/task/session/helper 漂移均 fail-closed。journal 在内存相位提交前按 create-new + write + fsync 发布 `starting/open/writing/saved/closing/terminal`，每 session 8 文件硬上限，失败不推进相位或消费 request id。6 个专项测试、platform lib 212 passed / 8 ignored、workspace/doctest、fmt/clippy、Linux/macOS target clippy 与 xtask 门禁通过；production control loop、Host launch/recovery、Excel/COM save、ToolBus/tools.json/rollback/assembly 仍未实现。
 
 **2026-11-27 TASK-416 Done（automation round delivery and cadence）**：将 round 文件设为每个 automation prompt 的硬交付物，要求创建后核对 `automation.toml` 并在 final 记录 `round_file / round_pr / round_merge / round_main_ci`；未落地 round 时禁止自删。根据最后两批十个槽位的 169.8 分钟最大 runtime 与 202.7 分钟最大 planned-to-final，建议五槽使用 3h30 间隔，不改变 ADR-0046 的 2h 下限。清理 `~/.codex/automations` 两个无 `automation.toml` 的孤儿目录，保留 `.run-jitter-salt` 与 `human-session-reset.v1`。PR #890 已合并，main CI `45926038066` failed-job rerun 后 success。
 **2026-11-27 TASK-417 Done（stabilize Excel worker reap deadline test）**：测试 worker 现在等待 release channel，主线程先验证 1 ms join deadline 返回 `Fatal`，再放行并等待 done channel；原测试断言未被弱化，固定 sleep 已移除。full-path 定向 50/50、platform lib 196 passed / 8 ignored、workspace/doctest、fmt 与 clippy 通过。PR #891 merge `16fa002`，main CI `45928771460` success。
