@@ -144,6 +144,12 @@
   模块验证 ADR-0113 的封闭消息集、请求边界、六相位状态机、helper/Excel identity 与
   Host/helper crash recovery 判定；不启动 helper、不创建 NamedPipe、不调用 COM，也不增加
   production Tool/ToolBus/`tools.json`/rollback/assembly surface。
+- **Excel save-helper process handshake 是独立进程骨架**（TASK-423）：
+  `assistant-excel-save-helper` binary 只接受固定 CLI 参数，复用一个本机
+  NamedPipe、`assistant-ipc` framing/token/version 校验和客户端 image 白名单；
+  真实子进程测试捕获 PID、creation FILETIME、executable path，并覆盖错误 Host、
+  错误 token、无效参数与二进制成功握手。该骨架不启动 Excel/COM，不实现控制消息、
+  journal、save/rollback 或 production Tool surface。
 - **UIPI（完整性级别）**：目标进程完整性级别高于本进程时，`ElementFromHandle` 等调用返回
   `E_ACCESSDENIED` → `PlatformPermission`。**不**自动提权、**不**绕过。
 - **无缓存**：每次属性读都是一次跨进程 COM 调用（**未使用** `IUIAutomationCacheRequest`）。
