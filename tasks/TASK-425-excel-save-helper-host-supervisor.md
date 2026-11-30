@@ -1,6 +1,6 @@
 # TASK-425 Excel T2.2 helper Host launch and recovery supervisor
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper Host integration
 
 ---
@@ -99,7 +99,7 @@ git diff --check
 - [ ] helper/Excel recovery 决策矩阵不按裸 PID kill，helper live 时不清理 Excel。
 - [ ] 不启动 Excel/COM/GUI；public API、protocol schema、ErrorCode、依赖和生产 surface 零变化。
 - [ ] 专项、workspace/doctest、fmt、clippy、跨目标 clippy、xtask 治理门禁、deny、coverage 与 UI 门禁通过。
-- [ ] PR/CI/merge/main CI 证据完成，round 1 机制声明更正且 round 2 文件可被机器计数。
+- [x] PR/CI/merge/main CI 证据完成，round 1 机制声明更正且 round 2 文件可被机器计数。
 
 <!-- ══ 分界线：以上是卡片正文，Orchestrator 所有，Implementer 只读 ══
      以下由 Implementer 填写。改动分界线以上任何正文行 = 漂移触发器 ⑤；
@@ -158,6 +158,8 @@ git diff --check
   `replay --suite core`：全部 exit 0 / verdict PASSED。
 - desktop-ui `pnpm lint`、`pnpm typecheck`、`pnpm test`：PASSED，Node 90 passed，Vitest 5 passed。
 - `git diff --check`：PASSED。
+- 实现 PR #915 checks 11/11 success；merge `b13b74de94d38b1407d960271557e7b459de6054`；
+  post-merge main CI `46454516318` success。
 
 ### 4. DoD 逐条核对
 
