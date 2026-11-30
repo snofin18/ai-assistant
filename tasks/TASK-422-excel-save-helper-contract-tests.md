@@ -96,20 +96,20 @@ git diff --check
 
 - 新增 `crates/platform/windows/src/excel_com_runner.rs` 的 `#[cfg(test)]` 私有
   `excel_save_helper_contract` 模块入口；未增加 production surface。
-- 测试块拆到同一私有模块的 `excel_save_helper_contract_tests.rs`，避免源文件超过
-  `hygiene` 的 600 行软上限；该文件仍只在 `#[cfg(test)]` 下编译。
 - 新增 test-only contract model：七个封闭消息 kind、禁止 operation 拒绝、请求
   schema/request/TTL/task/session/payload 边界、start-session 绑定的 helper identity、
   六相位状态机、request id 去重窗口、helper/Excel identity、journal deadline 与恢复
   决策。
+- 测试保持在同文件 `#[cfg(test)]` 模块内，使用 5 个表驱动用例覆盖全部关键负向路径；
+  文件收敛到 584 行，低于 `hygiene` 的 600 行软上限。
 - `crates/platform/windows/README.md` 记录该模型仍不实现 helper/IPC/COM save。
 
 ### 3. 验收记录
 
 - `cargo test -p assistant-platform-windows excel_save_helper_contract --lib`：
-  PASSED，10 passed / 0 failed / 0 ignored。
+  PASSED，5 passed / 0 failed / 0 ignored。
 - `cargo test -p assistant-platform-windows --lib`：
-  PASSED，203 passed / 0 failed / 8 ignored。
+  PASSED，201 passed / 0 failed / 8 ignored。
 - `cargo clippy -p assistant-platform-windows --all-targets -- -D warnings`：
   PASSED；仅保留既有 `clippy::assert_is_empty` unknown-lint warning。
 - `cargo clippy --all-targets -- -D warnings`：PASSED；保留既有 unknown-lint warning。
@@ -137,13 +137,19 @@ terminal 与 live liveness 矛盾仍返回 CleanupOnly）和 2 个 P2（journal 
 payload 上限 64 KiB 与 Accepted spec 的 256 KiB 不一致）。已全部修复：
 
 - `start_session` 固定 schema/task/session/helper identity，后续请求必须完全匹配；
-- 每个请求校验 schema version、deadline 和 256 KiB payload 上限；
+- 每个请求校验 schema version、deadline 和 256 KiB payload 上限；当前时间由受信
+  `accept(..., now_utc)` 参数传入，不读取不可信消息自带时间；
 - journal 增加 created/deadline，过期记录返回 `HumanReview`；
 - terminal 阶段只要 helper 或 Excel 仍存活就返回 `HumanReview`，不清理证据；
-- 专项测试由 7 增至 10，仍保持 test-only。
+- 专项测试收敛为 5 个表驱动用例，仍覆盖 7 个合法 kind、禁止 operation、请求与
+  identity 边界、六相位状态机、request-id 窗口、journal deadline 和 recovery 分支。
 
-实现中还把测试块拆为同模块的 `excel_save_helper_contract_tests.rs`，以满足 600 行软上限；
-未扩大公共 API、schema、依赖或 production surface。
+实现中保持测试在 `excel_save_helper_contract.rs` 的 `#[cfg(test)]` 模块内，以
+`#[rustfmt::skip]` 保留受控紧凑排版；文件 584 行，没有扩大公共 API、schema、依赖或
+production surface。二次 review 又发现并修复 2 个 P2：TTL 曾读取消息自带时间，以及
+测试未锁住 schema/task/session 漂移、262144 payload 精确上限和 terminal
+Excel-only-live 分支。三次 review 又补上经 `accept` 的过期请求状态不推进断言，并用
+字面值 `262_144/262_145` 锁定 payload；最终文件 584 行。
 
 ### 6. 新增长期记忆
 

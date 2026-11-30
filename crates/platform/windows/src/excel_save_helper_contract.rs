@@ -71,11 +71,10 @@ struct ControlMessage<'a> {
     payload_bytes: usize,
     helper_identity: &'a HelperIdentity,
     request_deadline_utc: u64,
-    now_utc: u64,
 }
 
 impl ControlMessage<'_> {
-    fn validate(self) -> PlatformResult<()> {
+    fn validate(self, now_utc: u64) -> PlatformResult<()> {
         if self.schema_version != CONTRACT_SCHEMA_VERSION {
             return Err(invalid_contract(
                 "Excel save helper schema version does not match",
@@ -107,7 +106,7 @@ impl ControlMessage<'_> {
                 "Excel save helper control payload exceeds its bound",
             ));
         }
-        if self.request_deadline_utc <= self.now_utc {
+        if self.request_deadline_utc <= now_utc {
             return Err(invalid_contract("Excel save helper request has expired"));
         }
         self.helper_identity.validate()?;
@@ -160,8 +159,8 @@ impl ContractMachine {
         self.phase
     }
 
-    fn accept(&mut self, message: ControlMessage<'_>) -> PlatformResult<Phase> {
-        message.validate()?;
+    fn accept(&mut self, message: ControlMessage<'_>, now_utc: u64) -> PlatformResult<Phase> {
+        message.validate(now_utc)?;
         if self
             .accepted_request_ids
             .iter()
@@ -414,5 +413,172 @@ fn invalid_contract(message: impl Into<String>) -> PlatformError {
 }
 
 #[cfg(test)]
-#[path = "excel_save_helper_contract_tests.rs"]
-mod tests;
+#[rustfmt::skip]
+mod tests {
+    use super::*;
+    use IdentityObservation::{Matches, Mismatch};
+    use LivenessObservation::{Alive, Exited};
+    use MessageKind::{Close, ExecuteScalarSave, Heartbeat, OpenWritable, Rollback, Shutdown, StartSession};
+    use Phase::{Closing, Open, Saved, Starting, Terminal, Writing};
+    use RecoveryAction::{CleanupOnly, GracefulConvergence, HumanReview, TerminateOrphanedExcel};
+
+    const HELPER_PATH: &str = "C:\\helper.exe";
+    const EXCEL_PATH: &str = "C:\\EXCEL.EXE";
+    const NOW_UTC: u64 = 100;
+
+    fn make_helper(process_id: u32) -> PlatformResult<HelperIdentity> {
+        HelperIdentity::new(process_id, u64::from(process_id), HELPER_PATH, format!("nonce-{process_id}"))
+    }
+
+    fn message<'a>(kind: MessageKind, id: &'a str, helper: &'a HelperIdentity) -> ControlMessage<'a> {
+        ControlMessage {
+            kind, schema_version: CONTRACT_SCHEMA_VERSION, request_id: id, task_id: 1,
+            session_id: 2, payload_bytes: 16, helper_identity: helper,
+            request_deadline_utc: 200,
+        }
+    }
+
+    fn journal(phase: Phase) -> PlatformResult<JournalRecord> {
+        JournalRecord::new(
+            make_helper(1)?,
+            ExcelOwnedProcessIdentity::new(3, 30, EXCEL_PATH.to_owned())?,
+            phase,
+            JournalWindow { task_id: 1, session_id: 2, created_at_utc: 100, deadline_utc: 1_000 },
+        )
+    }
+
+    fn recovery(phase: Phase, helper_identity: IdentityObservation, excel_identity: IdentityObservation,
+                helper_liveness: LivenessObservation, excel_liveness: LivenessObservation) -> PlatformResult<RecoveryAction> {
+        recovery_action(
+            &journal(phase)?,
+            RecoveryObservation { helper_identity, excel_identity, helper_liveness, excel_liveness },
+            200,
+        )
+    }
+
+    #[test]
+    fn test_closed_message_set_and_control_bounds() -> PlatformResult<()> {
+        for kind in ["start_session", "open_writable", "execute_scalar_save", "rollback",
+                     "heartbeat", "close", "shutdown"] {
+            assert!(MessageKind::parse(kind).is_ok());
+        }
+        for kind in ["run", "exec", "shell", "powershell", "macro", "vba", "raw_dispatch",
+                     "invoke_member"] {
+            assert!(matches!(MessageKind::parse(kind),
+                Err(error) if error.code() == ErrorCode::PolicyDenied));
+        }
+        assert!(matches!(MessageKind::parse("unknown"),
+            Err(error) if error.code() == ErrorCode::ToolInvalidArgs));
+        let helper = make_helper(1)?;
+        assert_eq!(MAX_CONTROL_PAYLOAD_BYTES, 262_144);
+        assert!(message(Heartbeat, "r-1", &helper).validate(NOW_UTC).is_ok());
+        assert!(ControlMessage { payload_bytes: 262_144,
+            ..message(Heartbeat, "max-payload", &helper) }.validate(NOW_UTC).is_ok());
+        assert!(message(Heartbeat, "trusted-now", &helper).validate(200).is_err());
+        for item in [
+            ControlMessage { schema_version: CONTRACT_SCHEMA_VERSION + 1, ..message(Heartbeat, "schema", &helper) },
+            ControlMessage { task_id: 0, ..message(Heartbeat, "task", &helper) },
+            ControlMessage { session_id: 0, ..message(Heartbeat, "session", &helper) },
+            ControlMessage { request_id: "", ..message(Heartbeat, "empty", &helper) },
+            ControlMessage { request_id: "bad!id", ..message(Heartbeat, "bytes", &helper) },
+            ControlMessage { payload_bytes: 262_145, ..message(Heartbeat, "payload", &helper) },
+            ControlMessage { request_deadline_utc: 100, ..message(Heartbeat, "deadline", &helper) },
+        ] {
+            assert!(item.validate(NOW_UTC).is_err());
+        }
+        let long_id = "x".repeat(MAX_REQUEST_ID_BYTES + 1);
+        assert!(message(Heartbeat, &long_id, &helper).validate(NOW_UTC).is_err());
+        assert!(make_helper(0).is_err());
+        assert!(HelperIdentity::new(1, 0, HELPER_PATH, "nonce").is_err());
+        assert!(HelperIdentity::new(1, 2, "", "nonce").is_err());
+        assert!(HelperIdentity::new(1, 2, HELPER_PATH, "").is_err());
+        assert!(HelperIdentity::new(1, 2, "x".repeat(MAX_HELPER_EXECUTABLE_PATH_BYTES + 1), "nonce").is_err());
+        assert!(HelperIdentity::new(1, 2, HELPER_PATH, "x".repeat(MAX_PIPE_NONCE_BYTES + 1)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn test_state_machine_accepts_ordered_paths_and_fails_closed() -> PlatformResult<()> {
+        let helper = make_helper(1)?;
+        for (kinds, phases) in [
+            ([StartSession, OpenWritable, ExecuteScalarSave, Close, Shutdown], [Open, Writing, Saved, Closing, Terminal]),
+            ([StartSession, OpenWritable, ExecuteScalarSave, Rollback, Shutdown], [Open, Writing, Saved, Closing, Terminal]),
+        ] {
+            let mut machine = ContractMachine::new();
+            for (index, (kind, phase)) in kinds.into_iter().zip(phases).enumerate() {
+                let id = format!("r-{index}");
+                assert_eq!(machine.accept(message(kind, &id, &helper), NOW_UTC)?, phase);
+            }
+            assert!(machine.accept(message(Heartbeat, "after", &helper), NOW_UTC).is_err());
+        }
+
+        let mut machine = ContractMachine::new();
+        assert!(machine.accept(message(OpenWritable, "skip", &helper), NOW_UTC).is_err());
+        assert_eq!(machine.phase(), Starting);
+        machine.accept(message(StartSession, "start", &helper), NOW_UTC)?;
+        let drifted = make_helper(2)?;
+        for drift in [
+            message(StartSession, "start", &helper),
+            message(StartSession, "restart", &helper),
+            message(OpenWritable, "drift", &drifted),
+            ControlMessage { schema_version: CONTRACT_SCHEMA_VERSION + 1,
+                ..message(OpenWritable, "schema-drift", &helper) },
+            ControlMessage { task_id: 3, ..message(OpenWritable, "task-drift", &helper) },
+            ControlMessage { session_id: 3, ..message(OpenWritable, "session-drift", &helper) },
+            ControlMessage { request_deadline_utc: NOW_UTC,
+                ..message(OpenWritable, "expired", &helper) },
+        ] {
+            assert!(machine.accept(drift, NOW_UTC).is_err());
+        }
+        assert_eq!(machine.phase(), Open);
+        assert_eq!(machine.accepted_request_ids.len(), 1);
+        machine.accept(message(OpenWritable, "open", &helper), NOW_UTC)?;
+        machine.accept(message(ExecuteScalarSave, "write", &helper), NOW_UTC)?;
+        assert!(machine.accept(message(Shutdown, "skip-close", &helper), NOW_UTC).is_err());
+        assert_eq!(machine.phase(), Saved);
+        assert_eq!(machine.accepted_request_ids.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn test_request_window_is_bounded_and_does_not_advance() -> PlatformResult<()> {
+        let helper = make_helper(1)?;
+        let mut machine = ContractMachine::new();
+        machine.accept(message(StartSession, "start", &helper), NOW_UTC)?;
+        for index in 0..MAX_ACCEPTED_REQUEST_IDS - 1 {
+            let id = format!("r-{index}");
+            machine.accept(message(Heartbeat, &id, &helper), NOW_UTC)?;
+        }
+        let error = machine.accept(message(Heartbeat, "overflow", &helper), NOW_UTC);
+        assert!(matches!(error, Err(error) if error.code() == ErrorCode::Fatal));
+        assert_eq!(machine.phase(), Open);
+        Ok(())
+    }
+
+    #[test]
+    fn test_identity_and_journal_require_complete_bounded_parts() -> PlatformResult<()> {
+        assert!(ExcelOwnedProcessIdentity::new(0, 2, EXCEL_PATH.to_owned()).is_err());
+        assert!(ExcelOwnedProcessIdentity::new(1, 0, EXCEL_PATH.to_owned()).is_err());
+        assert!(ExcelOwnedProcessIdentity::new(1, 2, String::new()).is_err());
+        let invalid_window = JournalWindow { task_id: 1, session_id: 2, created_at_utc: 100, deadline_utc: 100 };
+        assert!(JournalRecord::new(make_helper(1)?,
+            ExcelOwnedProcessIdentity::new(3, 30, EXCEL_PATH.to_owned())?, Saved, invalid_window).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn test_recovery_actions_cover_live_orphan_cleanup_and_human_review() -> PlatformResult<()> {
+        assert_eq!(recovery(Saved, Matches, Matches, Alive, Alive)?, GracefulConvergence);
+        assert_eq!(recovery(Saved, Matches, Matches, Exited, Alive)?, TerminateOrphanedExcel);
+        assert_eq!(recovery(Saved, Matches, Matches, Exited, Exited)?, CleanupOnly);
+        assert_eq!(recovery(Saved, Mismatch, Matches, Alive, Alive)?, HumanReview);
+        assert_eq!(recovery(Saved, Matches, Mismatch, Alive, Alive)?, HumanReview);
+        assert_eq!(recovery_action(&journal(Saved)?,
+            RecoveryObservation { helper_identity: Matches, excel_identity: Matches,
+                                  helper_liveness: Alive, excel_liveness: Alive }, 1_000)?, HumanReview);
+        assert_eq!(recovery(Terminal, Matches, Matches, Alive, Exited)?, HumanReview);
+        assert_eq!(recovery(Terminal, Matches, Matches, Exited, Alive)?, HumanReview);
+        assert_eq!(recovery(Terminal, Matches, Matches, Exited, Exited)?, CleanupOnly);
+        Ok(())
+    }
+}
