@@ -127,6 +127,7 @@ git diff --check
 - PR #900：21 success + 1 skipped，最终 CLEAN。
 - merge commit：`f843486c9f6d263abea83175d35f5ec3c2b6cc7e`。
 - post-merge main CI：`46338736861` success。
+- 独立 review：首轮 P2（阶段计划缺 TASK-421），修复后 no P0-P2。
 
 ### 9. 给审阅者的关注点
 
