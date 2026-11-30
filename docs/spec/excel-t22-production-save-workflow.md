@@ -1,0 +1,210 @@
+# spec: Excel T2.2 production save helper workflow
+
+> 状态：**Draft**（2026-11-30，TASK-421；依赖 ADR-0113 Proposed）
+> 定位：production save helper process 的契约草案，不是已批准实现。
+> 禁止在契约批准与实现卡完成前填写 production `tools.json`、ToolBus 或 assembly。
+
+## 1. 范围
+
+定义 Excel T2.2 production scalar save 的 helper process 边界：
+
+- Host 与 helper 的进程生命周期；
+- 有界、认证的本地 IPC；
+- helper / Excel / journal identity；
+- open、scalar write、recalculate、save、readback、rollback、cleanup；
+- Host crash 与 helper crash 的 fail-closed 恢复；
+- 人类在场验收和 production gate。
+
+不定义具体 Tool JSON、rollback recipe、ToolBus envelope、数据库 schema 或 UI 字段。
+
+## 2. 角色
+
+### Host
+
+- 产生 task/session 身份和审批结果；
+- 启动 helper 并建立 pipe 连接；
+- 发送封闭控制消息；
+- 消费结构化 save result；
+- 不直接接触 COM 指针或 shell。
+
+### Excel save helper
+
+- 独占一个 Excel application；
+- 在 helper STA 线程执行 COM；
+- 维护有界 journal、文件 shadow 和 save/rollback 状态；
+- 在 Host 断连后按 grace deadline 自行收敛；
+- 不提供通用命令执行或任意 COM 调用。
+
+### Recovery supervisor
+
+- 在 Host 启动或 task-end 时读取 journal；
+- 只处理完整身份匹配的 helper / Excel；
+- 失败保留 incident 和 journal，交人工处理。
+
+## 3. IPC
+
+Transport：
+
+- Windows 本机 NamedPipe；
+- pipe 名包含随机 nonce，拒绝 UNC/远程路径；
+- 握手复用 `crates/ipc` 的 framing 和认证风格；若既有接口不兼容，必须先改 ADR，
+  不得在实现中临时发明第二套 transport。
+
+Message envelope：
+
+- `schema_version`；
+- `request_id`；
+- `task_id` / `session_id`；
+- `message_kind` 闭集；
+- 有界 payload；
+- 不可序列化的 COM/handle 字段一律拒绝。
+
+允许的 message kind：
+
+1. `start_session`
+2. `open_writable`
+3. `execute_scalar_save`
+4. `rollback`
+5. `heartbeat`
+6. `close`
+7. `shutdown`
+
+拒绝通用 `run`、`exec`、`shell`、`powershell`、`macro`、`vba`、`raw_dispatch`、
+`invoke_member` 及任意 COM name。
+
+## 4. Identity 与 journal
+
+journal 至少记录：
+
+```text
+schema_version
+helper_pid
+helper_start_time_100ns
+helper_executable_path
+pipe_nonce
+excel_pid
+excel_start_time_100ns
+excel_executable_path
+task_id
+session_id
+workbook_path
+phase
+created_at_utc
+deadline_utc
+result_summary
+```
+
+硬边界：
+
+- 仓库外单 root；
+- 最多 8 个 active journal；
+- 单条记录有固定 UTF-8/字段上限；
+- 新建使用 create-new，原子发布；
+- 身份缺失、未知 phase、重复唯一键、路径逃逸或权限不足均 fail-closed；
+- 不得把 token、完整文件内容或 COM 指针写入 journal。
+
+## 5. 状态机
+
+```text
+starting
+  -> open
+  -> writing
+  -> saved
+  -> closing
+  -> terminal
+```
+
+失败分支：
+
+- `starting` 失败：不创建 Excel，不发布 journal 成功标记；
+- `open` 失败：不写入用户文件，验证并清理已创建资源；
+- `writing` 失败：保留 anchor/shadow/journal，禁止重试同一 session；
+- `saved` 但 readback/fingerprint/digest 失败：不返回成功，进入 incident；
+- rollback 失败：保留所有证据，要求人工处理；
+- cleanup 失败：不得返回 terminal success。
+
+## 6. Save 请求
+
+Host 只能发送有界结构化请求：
+
+- task/session/helper identity；
+- workbook path（本地绝对 `.xlsx`）；
+- A1 / named range selector；
+- scalar only：boolean / finite number / bounded non-formula text / blank；
+- 最大 4096 cells；
+- 最大 256 KiB payload；
+- 不允许 array/object/formula/comment/macro/chart。
+
+helper 必须：
+
+1. 校验消息和路径；
+2. 验证 helper/Excel identity；
+3. 捕获 pre-fingerprint 和原文件 digest；
+4. 发布有界文件 shadow；
+5. 写入、重算、读回 `value2` 与 `formula`；
+6. 调用 Save；
+7. 返回 post-save digest、post-fingerprint 和结构化 receipt；
+8. 在失败路径保留 shadow/journal 证据。
+
+## 7. Rollback
+
+- 只能使用已成功保存并绑定 receipt 的 transaction；
+- 必须同时验证 post-fingerprint 与 post-save file digest；
+- restore 前重新验证目标路径、目标文件 digest 和 shadow digest；
+- restore 失败不得删除 journal/shadow；
+- 成功后执行有界 cleanup，只有 cleanup 成功才进入 terminal；
+- 重复 rollback、未知 receipt、用户文件 drift 和证据缺失均 fail-closed。
+
+## 8. Crash recovery
+
+### Host crash
+
+helper 检测 pipe/heartbeat disconnect 后：
+
+1. 停止接受新请求；
+2. 按 journal 和 task phase 保留证据；
+3. 在 grace deadline 内尝试保存/rollback/close/quit；
+4. 只对完整身份匹配的进程执行终止；
+5. 收敛后删除 journal，失败保留并发布 incident。
+
+### Helper crash
+
+Recovery supervisor：
+
+1. 读取 journal；
+2. 验证 helper 和 Excel 完整身份；
+3. 若 helper 已退出但 Excel 仍存在，只处理匹配的 Excel 进程树；
+4. 若身份不完整或访问拒绝，不 kill，返回 incident；
+5. 清理成功后删除 journal。
+
+### Host restart
+
+- 不假定旧 session 有效；
+- 不把旧 pipe/token 复用；
+- 先做 journal recovery，再允许新 session；
+- 恢复过程中不得把旧 receipt 送给模型为“仍可回滚”。
+
+## 9. 人类在场验收
+
+实现卡至少需要：
+
+- 真实 `.xlsx` 单次 scalar save + save/restore digest；
+- 10/10 重复 save/restore；
+- Host kill 后 helper/journal 收敛；
+- helper kill 后 supervisor 收敛或显式 incident；
+- Open/Close/Quit hang；
+- 最终 `EXCEL.EXE=0`；
+- 用户文件未被隐式覆盖；
+- 完整日志、journal、PR/CI/main CI 证据。
+
+## 10. Production gate
+
+本 spec 为 Draft 时：
+
+- production `tools.json` 保持空；
+- ToolBus、rollback recipe、assembly 零注册；
+- 不得创建模型可见 `excel.*` Tool；
+- 不得用 fake/unit/test-only 证据替代真实 crash acceptance。
+
+只有 ADR-0113 转 Accepted、spec 转 Accepted、实现卡和独立 review 全部完成后，
+才允许另开 production assembly 卡。
