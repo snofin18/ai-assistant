@@ -14,8 +14,9 @@ use super::ExcelOwnedProcessIdentity;
 const MAX_REQUEST_ID_BYTES: usize = 64;
 const MAX_PIPE_NONCE_BYTES: usize = 128;
 const MAX_HELPER_EXECUTABLE_PATH_BYTES: usize = 32_768;
-const MAX_CONTROL_PAYLOAD_BYTES: usize = 65_536;
+const MAX_CONTROL_PAYLOAD_BYTES: usize = 262_144;
 const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
+const CONTRACT_SCHEMA_VERSION: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MessageKind {
@@ -63,14 +64,23 @@ enum Phase {
 #[derive(Debug, Clone, Copy)]
 struct ControlMessage<'a> {
     kind: MessageKind,
+    schema_version: u16,
     request_id: &'a str,
     task_id: u64,
     session_id: u64,
     payload_bytes: usize,
+    helper_identity: &'a HelperIdentity,
+    request_deadline_utc: u64,
+    now_utc: u64,
 }
 
 impl ControlMessage<'_> {
     fn validate(self) -> PlatformResult<()> {
+        if self.schema_version != CONTRACT_SCHEMA_VERSION {
+            return Err(invalid_contract(
+                "Excel save helper schema version does not match",
+            ));
+        }
         if self.task_id == 0 {
             return Err(invalid_contract(
                 "Excel save helper task id must be non-zero",
@@ -97,12 +107,43 @@ impl ControlMessage<'_> {
                 "Excel save helper control payload exceeds its bound",
             ));
         }
+        if self.request_deadline_utc <= self.now_utc {
+            return Err(invalid_contract("Excel save helper request has expired"));
+        }
+        self.helper_identity.validate()?;
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BoundSession {
+    schema_version: u16,
+    task_id: u64,
+    session_id: u64,
+    helper_identity: HelperIdentity,
+}
+
+impl BoundSession {
+    fn from_message(message: ControlMessage<'_>) -> Self {
+        Self {
+            schema_version: message.schema_version,
+            task_id: message.task_id,
+            session_id: message.session_id,
+            helper_identity: message.helper_identity.clone(),
+        }
+    }
+
+    fn matches(&self, message: ControlMessage<'_>) -> bool {
+        self.schema_version == message.schema_version
+            && self.task_id == message.task_id
+            && self.session_id == message.session_id
+            && self.helper_identity == *message.helper_identity
     }
 }
 
 struct ContractMachine {
     phase: Phase,
+    bound_session: Option<BoundSession>,
     accepted_request_ids: VecDeque<String>,
 }
 
@@ -110,6 +151,7 @@ impl ContractMachine {
     fn new() -> Self {
         Self {
             phase: Phase::Starting,
+            bound_session: None,
             accepted_request_ids: VecDeque::new(),
         }
     }
@@ -137,7 +179,30 @@ impl ContractMachine {
             ));
         }
 
+        match (message.kind, self.bound_session.as_ref()) {
+            (MessageKind::StartSession, None) if self.phase == Phase::Starting => {}
+            (MessageKind::StartSession, _) => {
+                return Err(invalid_contract(
+                    "Excel save helper start_session is only valid once at starting",
+                ));
+            }
+            (_, Some(session)) if session.matches(message) => {}
+            (_, Some(_)) => {
+                return Err(invalid_contract(
+                    "Excel save helper request drifted from its bound session identity",
+                ));
+            }
+            (_, None) => {
+                return Err(invalid_contract(
+                    "Excel save helper request arrived before start_session",
+                ));
+            }
+        }
+
         let next_phase = transition(self.phase, message.kind)?;
+        if message.kind == MessageKind::StartSession {
+            self.bound_session = Some(BoundSession::from_message(message));
+        }
         self.phase = next_phase;
         self.accepted_request_ids
             .push_back(message.request_id.to_owned());
@@ -175,7 +240,7 @@ fn transition(current: Phase, kind: MessageKind) -> PlatformResult<Phase> {
     Ok(next)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct HelperIdentity {
     process_id: u32,
     start_time_100ns: u64,
@@ -218,13 +283,35 @@ impl HelperIdentity {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct JournalWindow {
+    task_id: u64,
+    session_id: u64,
+    created_at_utc: u64,
+    deadline_utc: u64,
+}
+
+impl JournalWindow {
+    fn validate(&self) -> PlatformResult<()> {
+        if self.task_id == 0
+            || self.session_id == 0
+            || self.created_at_utc == 0
+            || self.deadline_utc <= self.created_at_utc
+        {
+            return Err(invalid_contract(
+                "Excel save helper journal ids or deadline are invalid",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 struct JournalRecord {
     helper: HelperIdentity,
     excel: ExcelOwnedProcessIdentity,
     phase: Phase,
-    task_id: u64,
-    session_id: u64,
+    window: JournalWindow,
 }
 
 impl JournalRecord {
@@ -232,20 +319,14 @@ impl JournalRecord {
         helper: HelperIdentity,
         excel: ExcelOwnedProcessIdentity,
         phase: Phase,
-        task_id: u64,
-        session_id: u64,
+        window: JournalWindow,
     ) -> PlatformResult<Self> {
-        if task_id == 0 || session_id == 0 {
-            return Err(invalid_contract(
-                "Excel save helper journal task/session ids must be non-zero",
-            ));
-        }
+        window.validate()?;
         Ok(Self {
             helper,
             excel,
             phase,
-            task_id,
-            session_id,
+            window,
         })
     }
 
@@ -254,13 +335,12 @@ impl JournalRecord {
         if self.excel.process_id() == 0
             || self.excel.start_time_100ns() == 0
             || self.excel.executable_path().trim().is_empty()
-            || self.task_id == 0
-            || self.session_id == 0
         {
             return Err(invalid_contract(
                 "Excel save helper journal identity is incomplete",
             ));
         }
+        self.window.validate()?;
         Ok(())
     }
 }
@@ -296,16 +376,27 @@ struct RecoveryObservation {
 fn recovery_action(
     journal: &JournalRecord,
     observation: RecoveryObservation,
+    now_utc: u64,
 ) -> PlatformResult<RecoveryAction> {
     journal.validate()?;
+    if now_utc >= journal.window.deadline_utc {
+        return Ok(RecoveryAction::HumanReview);
+    }
     if observation.helper_identity == IdentityObservation::Mismatch
         || observation.excel_identity == IdentityObservation::Mismatch
     {
         return Ok(RecoveryAction::HumanReview);
     }
-    if journal.phase == Phase::Terminal
-        || (observation.helper_liveness == LivenessObservation::Exited
-            && observation.excel_liveness == LivenessObservation::Exited)
+    if journal.phase == Phase::Terminal {
+        if observation.helper_liveness == LivenessObservation::Alive
+            || observation.excel_liveness == LivenessObservation::Alive
+        {
+            return Ok(RecoveryAction::HumanReview);
+        }
+        return Ok(RecoveryAction::CleanupOnly);
+    }
+    if observation.helper_liveness == LivenessObservation::Exited
+        && observation.excel_liveness == LivenessObservation::Exited
     {
         return Ok(RecoveryAction::CleanupOnly);
     }
@@ -323,263 +414,5 @@ fn invalid_contract(message: impl Into<String>) -> PlatformError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn valid_message(kind: MessageKind, request_id: &str) -> ControlMessage<'_> {
-        ControlMessage {
-            kind,
-            request_id,
-            task_id: 1,
-            session_id: 2,
-            payload_bytes: 16,
-        }
-    }
-
-    fn valid_identity() -> PlatformResult<HelperIdentity> {
-        HelperIdentity::new(101, 202, "C:\\helper.exe", "nonce-1")
-    }
-
-    fn valid_excel() -> PlatformResult<ExcelOwnedProcessIdentity> {
-        ExcelOwnedProcessIdentity::new(303, 404, "C:\\EXCEL.EXE".to_owned())
-    }
-
-    #[test]
-    fn test_message_set_is_closed() {
-        for raw in [
-            "start_session",
-            "open_writable",
-            "execute_scalar_save",
-            "rollback",
-            "heartbeat",
-            "close",
-            "shutdown",
-        ] {
-            assert!(MessageKind::parse(raw).is_ok(), "valid kind: {raw}");
-        }
-        for raw in [
-            "run",
-            "exec",
-            "shell",
-            "powershell",
-            "macro",
-            "vba",
-            "raw_dispatch",
-            "invoke_member",
-        ] {
-            let error = MessageKind::parse(raw).err();
-            assert!(
-                matches!(error, Some(error) if error.code() == ErrorCode::PolicyDenied),
-                "forbidden kind: {raw}"
-            );
-        }
-        let error = MessageKind::parse("unknown").err();
-        assert!(matches!(
-            error,
-            Some(error) if error.code() == ErrorCode::ToolInvalidArgs
-        ));
-    }
-
-    #[test]
-    fn test_control_message_bounds_are_bounded() {
-        assert!(
-            valid_message(MessageKind::Heartbeat, "r-1")
-                .validate()
-                .is_ok()
-        );
-        assert!(
-            valid_message(MessageKind::Heartbeat, "")
-                .validate()
-                .is_err()
-        );
-        assert!(
-            valid_message(MessageKind::Heartbeat, "bad!id")
-                .validate()
-                .is_err()
-        );
-        assert!(
-            ControlMessage {
-                task_id: 0,
-                ..valid_message(MessageKind::Heartbeat, "r-2")
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            ControlMessage {
-                session_id: 0,
-                ..valid_message(MessageKind::Heartbeat, "r-3")
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            ControlMessage {
-                payload_bytes: MAX_CONTROL_PAYLOAD_BYTES + 1,
-                ..valid_message(MessageKind::Heartbeat, "r-4")
-            }
-            .validate()
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn test_state_machine_happy_path() -> PlatformResult<()> {
-        let mut machine = ContractMachine::new();
-        assert_eq!(
-            machine.accept(valid_message(MessageKind::StartSession, "r-1"))?,
-            Phase::Open
-        );
-        assert_eq!(
-            machine.accept(valid_message(MessageKind::OpenWritable, "r-2"))?,
-            Phase::Writing
-        );
-        assert_eq!(
-            machine.accept(valid_message(MessageKind::ExecuteScalarSave, "r-3"))?,
-            Phase::Saved
-        );
-        assert_eq!(
-            machine.accept(valid_message(MessageKind::Close, "r-4"))?,
-            Phase::Closing
-        );
-        assert_eq!(
-            machine.accept(valid_message(MessageKind::Shutdown, "r-5"))?,
-            Phase::Terminal
-        );
-        assert_eq!(machine.phase(), Phase::Terminal);
-        let error = machine.accept(valid_message(MessageKind::Heartbeat, "r-6"));
-        assert!(matches!(error, Err(error) if error.code() == ErrorCode::ToolInvalidArgs));
-        Ok(())
-    }
-
-    #[test]
-    fn test_state_machine_rejects_skip_and_duplicate_without_mutation() -> PlatformResult<()> {
-        let mut machine = ContractMachine::new();
-        assert!(
-            machine
-                .accept(valid_message(MessageKind::OpenWritable, "r-1"))
-                .is_err()
-        );
-        assert_eq!(machine.phase(), Phase::Starting);
-
-        machine.accept(valid_message(MessageKind::StartSession, "r-2"))?;
-        assert!(
-            machine
-                .accept(valid_message(MessageKind::StartSession, "r-2"))
-                .is_err()
-        );
-        assert_eq!(machine.phase(), Phase::Open);
-        assert_eq!(machine.accepted_request_ids.len(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn test_request_id_window_is_bounded() -> PlatformResult<()> {
-        let mut machine = ContractMachine::new();
-        for index in 0..MAX_ACCEPTED_REQUEST_IDS {
-            let request_id = format!("r-{index}");
-            machine.accept(ControlMessage {
-                kind: MessageKind::Heartbeat,
-                request_id: &request_id,
-                task_id: 1,
-                session_id: 2,
-                payload_bytes: 0,
-            })?;
-        }
-        let error = machine.accept(valid_message(MessageKind::Heartbeat, "r-overflow"));
-        assert!(matches!(error, Err(error) if error.code() == ErrorCode::Fatal));
-        assert_eq!(machine.phase(), Phase::Starting);
-        Ok(())
-    }
-
-    #[test]
-    fn test_identity_requires_complete_bounded_parts() {
-        assert!(HelperIdentity::new(1, 2, "C:\\helper.exe", "nonce").is_ok());
-        assert!(HelperIdentity::new(0, 2, "C:\\helper.exe", "nonce").is_err());
-        assert!(HelperIdentity::new(1, 0, "C:\\helper.exe", "nonce").is_err());
-        assert!(HelperIdentity::new(1, 2, "", "nonce").is_err());
-        assert!(
-            HelperIdentity::new(
-                1,
-                2,
-                "x".repeat(MAX_HELPER_EXECUTABLE_PATH_BYTES + 1),
-                "nonce"
-            )
-            .is_err()
-        );
-        assert!(HelperIdentity::new(1, 2, "C:\\helper.exe", "").is_err());
-        assert!(
-            HelperIdentity::new(1, 2, "C:\\helper.exe", "x".repeat(MAX_PIPE_NONCE_BYTES + 1))
-                .is_err()
-        );
-        assert!(ExcelOwnedProcessIdentity::new(0, 2, "C:\\EXCEL.EXE".to_owned()).is_err());
-        assert!(ExcelOwnedProcessIdentity::new(1, 0, "C:\\EXCEL.EXE".to_owned()).is_err());
-        assert!(ExcelOwnedProcessIdentity::new(1, 2, String::new()).is_err());
-    }
-
-    #[test]
-    fn test_recovery_requires_identity_match_and_prefers_human_on_unknown() -> PlatformResult<()> {
-        let journal = JournalRecord::new(valid_identity()?, valid_excel()?, Phase::Saved, 1, 2)?;
-        assert_eq!(
-            recovery_action(
-                &journal,
-                RecoveryObservation {
-                    helper_identity: IdentityObservation::Matches,
-                    excel_identity: IdentityObservation::Matches,
-                    helper_liveness: LivenessObservation::Alive,
-                    excel_liveness: LivenessObservation::Alive,
-                }
-            )?,
-            RecoveryAction::GracefulConvergence
-        );
-        assert_eq!(
-            recovery_action(
-                &journal,
-                RecoveryObservation {
-                    helper_identity: IdentityObservation::Matches,
-                    excel_identity: IdentityObservation::Matches,
-                    helper_liveness: LivenessObservation::Exited,
-                    excel_liveness: LivenessObservation::Alive,
-                }
-            )?,
-            RecoveryAction::TerminateOrphanedExcel
-        );
-        assert_eq!(
-            recovery_action(
-                &journal,
-                RecoveryObservation {
-                    helper_identity: IdentityObservation::Mismatch,
-                    excel_identity: IdentityObservation::Matches,
-                    helper_liveness: LivenessObservation::Exited,
-                    excel_liveness: LivenessObservation::Alive,
-                }
-            )?,
-            RecoveryAction::HumanReview
-        );
-        assert_eq!(
-            recovery_action(
-                &journal,
-                RecoveryObservation {
-                    helper_identity: IdentityObservation::Matches,
-                    excel_identity: IdentityObservation::Mismatch,
-                    helper_liveness: LivenessObservation::Alive,
-                    excel_liveness: LivenessObservation::Alive,
-                }
-            )?,
-            RecoveryAction::HumanReview
-        );
-        assert_eq!(
-            recovery_action(
-                &journal,
-                RecoveryObservation {
-                    helper_identity: IdentityObservation::Matches,
-                    excel_identity: IdentityObservation::Matches,
-                    helper_liveness: LivenessObservation::Exited,
-                    excel_liveness: LivenessObservation::Exited,
-                }
-            )?,
-            RecoveryAction::CleanupOnly
-        );
-        Ok(())
-    }
-}
+#[path = "excel_save_helper_contract_tests.rs"]
+mod tests;

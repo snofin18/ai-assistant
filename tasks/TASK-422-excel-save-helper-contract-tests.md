@@ -96,15 +96,18 @@ git diff --check
 
 - 新增 `crates/platform/windows/src/excel_com_runner.rs` 的 `#[cfg(test)]` 私有
   `excel_save_helper_contract` 模块入口；未增加 production surface。
+- 测试块拆到同一私有模块的 `excel_save_helper_contract_tests.rs`，避免源文件超过
+  `hygiene` 的 600 行软上限；该文件仍只在 `#[cfg(test)]` 下编译。
 - 新增 test-only contract model：七个封闭消息 kind、禁止 operation 拒绝、请求
-  id/task/session/payload 边界、六相位状态机、request id 去重窗口、helper/Excel
-  identity 与恢复决策。
+  schema/request/TTL/task/session/payload 边界、start-session 绑定的 helper identity、
+  六相位状态机、request id 去重窗口、helper/Excel identity、journal deadline 与恢复
+  决策。
 - `crates/platform/windows/README.md` 记录该模型仍不实现 helper/IPC/COM save。
 
 ### 3. 验收记录
 
 - `cargo test -p assistant-platform-windows excel_save_helper_contract --lib`：
-  PASSED，7 passed / 0 failed / 0 ignored。
+  PASSED，10 passed / 0 failed / 0 ignored。
 - `cargo test -p assistant-platform-windows --lib`：
   PASSED，203 passed / 0 failed / 8 ignored。
 - `cargo clippy -p assistant-platform-windows --all-targets -- -D warnings`：
@@ -129,7 +132,18 @@ git diff --check
 
 ### 5. 偏差
 
-无。
+独立 review 首轮发现 2 个 P1（请求未绑定已建立 session identity/schema/TTL；
+terminal 与 live liveness 矛盾仍返回 CleanupOnly）和 2 个 P2（journal 缺 deadline；
+payload 上限 64 KiB 与 Accepted spec 的 256 KiB 不一致）。已全部修复：
+
+- `start_session` 固定 schema/task/session/helper identity，后续请求必须完全匹配；
+- 每个请求校验 schema version、deadline 和 256 KiB payload 上限；
+- journal 增加 created/deadline，过期记录返回 `HumanReview`；
+- terminal 阶段只要 helper 或 Excel 仍存活就返回 `HumanReview`，不清理证据；
+- 专项测试由 7 增至 10，仍保持 test-only。
+
+实现中还把测试块拆为同模块的 `excel_save_helper_contract_tests.rs`，以满足 600 行软上限；
+未扩大公共 API、schema、依赖或 production surface。
 
 ### 6. 新增长期记忆
 
