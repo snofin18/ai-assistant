@@ -45,6 +45,16 @@ fn helper_identity() -> HelperIdentity {
     }
 }
 
+fn excel_identity() -> ExcelIdentity {
+    ExcelIdentity {
+        process_id: 43,
+        start_time_100ns: 4_300,
+        executable_path: r"C:\Office\EXCEL.EXE".to_owned(),
+    }
+}
+
+const WORKBOOK_PATH: &str = r"C:\work\book.xlsx";
+
 fn envelope(kind: MessageKind, request_id: &str) -> ControlEnvelope {
     ControlEnvelope {
         schema_version: CONTROL_SCHEMA_VERSION,
@@ -55,6 +65,43 @@ fn envelope(kind: MessageKind, request_id: &str) -> ControlEnvelope {
         request_deadline_utc: 2_000,
         helper_identity: helper_identity(),
         payload: object([("operation", string(kind.as_str()))]),
+    }
+}
+
+fn start_envelope(request_id: &str) -> ControlEnvelope {
+    ControlEnvelope {
+        payload: object([
+            ("operation", string("start_session")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+        ]),
+        ..envelope(MessageKind::StartSession, request_id)
+    }
+}
+
+fn open_envelope(request_id: &str) -> ControlEnvelope {
+    ControlEnvelope {
+        payload: object([
+            ("operation", string("open_writable")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+            ("excel_identity", encode_excel_identity(&excel_identity())),
+        ]),
+        ..envelope(MessageKind::OpenWritable, request_id)
+    }
+}
+
+fn journal_binding<'a>(
+    envelope: &'a ControlEnvelope,
+    workbook_path: &'a str,
+    identity: Option<&'a ExcelIdentity>,
+) -> JournalBinding<'a> {
+    JournalBinding {
+        request_id: &envelope.request_id,
+        task_id: envelope.task_id,
+        session_id: envelope.session_id,
+        helper_identity: &envelope.helper_identity,
+        workbook_path,
+        excel_identity: identity,
+        deadline_utc: envelope.request_deadline_utc,
     }
 }
 
@@ -215,7 +262,7 @@ fn test_control_envelope_fields_and_payload_are_exact_and_bounded() -> PlatformR
 fn test_start_session_binds_trusted_identity_and_rejects_drift() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let mut session = session(&root.path)?;
-    let start = envelope(MessageKind::StartSession, "start");
+    let start = start_envelope("start");
     assert_eq!(session.accept(&start, 100)?, Phase::Open);
     assert_eq!(session.accepted_request_ids.len(), 1);
 
@@ -238,19 +285,75 @@ fn test_start_session_binds_trusted_identity_and_rejects_drift() -> PlatformResu
         },
         ControlEnvelope {
             helper_identity: drifted_helper,
-            ..envelope(MessageKind::OpenWritable, "helper")
+            ..open_envelope("helper")
         },
-        envelope(MessageKind::StartSession, "restart"),
-        envelope(MessageKind::StartSession, "start"),
+        start_envelope("restart"),
+        start_envelope("start"),
     ];
     for invalid in drifted {
         assert!(session.accept(&invalid, 100).is_err());
         assert_eq!(session.phase, Phase::Open);
         assert_eq!(session.accepted_request_ids.len(), 1);
     }
+    assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
+    assert_eq!(session.excel_identity.as_ref(), Some(&excel_identity()));
+    Ok(())
+}
+
+#[test]
+fn test_payload_path_and_excel_identity_are_bound() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    let missing_path = ControlEnvelope {
+        payload: object([("operation", string("start_session"))]),
+        ..start_envelope("missing-path")
+    };
+    assert!(session.accept(&missing_path, 100).is_err());
+    assert_eq!(session.phase, Phase::Starting);
+    let remote_path = ControlEnvelope {
+        payload: object([
+            ("operation", string("start_session")),
+            ("workbook_path", string(r"\\server\share\book.xlsx")),
+        ]),
+        ..start_envelope("remote-path")
+    };
+    assert!(session.accept(&remote_path, 100).is_err());
+    assert_eq!(session.phase, Phase::Starting);
+
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     assert_eq!(
-        session.accept(&envelope(MessageKind::OpenWritable, "open"), 100)?,
-        Phase::Writing
+        session.accept(&envelope(MessageKind::Heartbeat, "heartbeat"), 100)?,
+        Phase::Open
+    );
+    let missing_identity = ControlEnvelope {
+        payload: object([
+            ("operation", string("open_writable")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+        ]),
+        ..open_envelope("missing-identity")
+    };
+    assert!(session.accept(&missing_identity, 100).is_err());
+    assert_eq!(session.phase, Phase::Open);
+
+    let drifted_path = ControlEnvelope {
+        payload: object([
+            ("operation", string("open_writable")),
+            ("workbook_path", string(r"C:\work\other.xlsx")),
+            ("excel_identity", encode_excel_identity(&excel_identity())),
+        ]),
+        ..open_envelope("drifted-path")
+    };
+    assert!(session.accept(&drifted_path, 100).is_err());
+    assert_eq!(session.phase, Phase::Open);
+    assert!(session.excel_identity.is_none());
+
+    assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
+    assert_eq!(
+        session
+            .bound_session
+            .as_ref()
+            .map(|bound| bound.workbook_path.as_str()),
+        Some(WORKBOOK_PATH)
     );
     Ok(())
 }
@@ -259,15 +362,20 @@ fn test_start_session_binds_trusted_identity_and_rejects_drift() -> PlatformResu
 fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let mut session = session(&root.path)?;
-    for (kind, id, expected) in [
-        (MessageKind::StartSession, "start", Phase::Open),
-        (MessageKind::OpenWritable, "open", Phase::Writing),
-        (MessageKind::ExecuteScalarSave, "save", Phase::Saved),
-        (MessageKind::Close, "close", Phase::Closing),
-        (MessageKind::Shutdown, "shutdown", Phase::Terminal),
-    ] {
-        assert_eq!(session.accept(&envelope(kind, id), 100)?, expected);
-    }
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
+    assert_eq!(
+        session.accept(&envelope(MessageKind::ExecuteScalarSave, "save"), 100)?,
+        Phase::Saved
+    );
+    assert_eq!(
+        session.accept(&envelope(MessageKind::Close, "close"), 100)?,
+        Phase::Closing
+    );
+    assert_eq!(
+        session.accept(&envelope(MessageKind::Shutdown, "shutdown"), 100)?,
+        Phase::Terminal
+    );
     let files = journal_files(&root.path)?;
     assert_eq!(files.len(), 6);
     let phases = phase_names(&root.path)?;
@@ -279,6 +387,34 @@ fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
     .collect();
     assert_eq!(phases, expected);
     assert!(session.journal.published_count <= MAX_ACTIVE_JOURNALS_PER_SESSION);
+
+    let mut records = Vec::new();
+    for path in journal_files(&root.path)? {
+        records.push(parse(&fs::read(&path).map_err(|error| {
+            journal_io_error("read phase journal for identity check", &path, &error)
+        })?)?);
+    }
+    let starting = records
+        .iter()
+        .find(|record| record.get("phase").and_then(JsonValue::as_str) == Some("starting"))
+        .ok_or_else(|| control_invalid("starting journal is missing"))?;
+    let writing = records
+        .iter()
+        .find(|record| record.get("phase").and_then(JsonValue::as_str) == Some("writing"))
+        .ok_or_else(|| control_invalid("writing journal is missing"))?;
+    assert_eq!(
+        starting.get("request_id").and_then(JsonValue::as_str),
+        Some("start")
+    );
+    assert_eq!(
+        starting.get("workbook_path").and_then(JsonValue::as_str),
+        Some(WORKBOOK_PATH)
+    );
+    assert_eq!(starting.get("excel_identity"), Some(&JsonValue::Null));
+    assert_eq!(
+        writing.get("excel_identity"),
+        Some(&encode_excel_identity(&excel_identity()))
+    );
     Ok(())
 }
 
@@ -296,7 +432,7 @@ fn test_invalid_transition_and_journal_failure_do_not_advance() -> PlatformResul
 
     fs::remove_dir(&root.path)
         .map_err(|error| journal_io_error("remove test journal root", &root.path, &error))?;
-    let failure = session.accept(&envelope(MessageKind::StartSession, "start"), 100);
+    let failure = session.accept(&start_envelope("start"), 100);
     assert!(matches!(
         failure,
         Err(error) if error.code() == ErrorCode::Fatal
@@ -313,13 +449,16 @@ fn test_phase_journal_limit_is_hard_and_fail_closed() -> PlatformResult<()> {
     let mut journal = PhaseJournalStore::new(root.path.clone())?;
     for index in 0..MAX_ACTIVE_JOURNALS_PER_SESSION {
         let id = format!("journal-{index}");
-        journal.publish(Phase::Open, &envelope(MessageKind::OpenWritable, &id), 100)?;
+        let request = open_envelope(&id);
+        let identity = excel_identity();
+        let binding = journal_binding(&request, WORKBOOK_PATH, Some(&identity));
+        journal.publish(Phase::Open, &binding, 100)?;
     }
-    let overflow = journal.publish(
-        Phase::Open,
-        &envelope(MessageKind::OpenWritable, "overflow"),
-        100,
-    );
+    let overflow_request = open_envelope("overflow");
+    let overflow_identity = excel_identity();
+    let overflow_binding =
+        journal_binding(&overflow_request, WORKBOOK_PATH, Some(&overflow_identity));
+    let overflow = journal.publish(Phase::Open, &overflow_binding, 100);
     assert!(matches!(
         overflow,
         Err(error) if error.code() == ErrorCode::Fatal

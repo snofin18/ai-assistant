@@ -1,8 +1,8 @@
 # Excel save-helper control/recovery journal contract audit
 
-状态：**Blocked**（`DRIFT-426-1`；等待 ADR/spec 裁决）
+状态：**Resolved**（`DRIFT-426-1` 已由 ADR-0114 / TASK-427 裁决）
 日期：2026-11-30 automation run-date（2026-12-01 05:00 slot）
-关联：ADR-0113、TASK-422、TASK-423、TASK-424、TASK-425
+关联：ADR-0113、ADR-0114、TASK-422、TASK-423、TASK-424、TASK-425、TASK-426、TASK-427
 
 ## 1. 结论
 
@@ -112,3 +112,13 @@ Accepted ADR/spec 中明确：
   无法在不改契约的情况下安全接线。
 - 建议：先按选项 A 修订 ADR/spec，再派发唯一实现卡，统一 schema、相位、上限和恢复动作。
 - 已停工作：未修改任何产品代码、IPC、spec、ADR、公共 API 或依赖。
+
+## 7. Resolution（2026-12-01）
+
+- 人类要求按优化项裁决，选择方案 A：单一 journal family +
+  phase-specific exact requiredness。
+- ADR-0114 Accepted：`request_id` 与 `workbook_path` 全 phase 必填；
+  `excel_identity` 仅 `starting/open` 可为 `null`，其余 phase 必须为完整 object。
+- `null` identity 永远不触发 Excel kill；helper 仍匹配时等待，否则 incident。
+- TASK-427 负责同步 private control journal、recovery parser、负向测试与证据回填。
+- `DRIFT-426-1` 标记 **Resolved**；production surface 仍按 ADR-0113 D6 关闭。

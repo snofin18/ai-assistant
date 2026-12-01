@@ -1,6 +1,6 @@
 # 阶段 2 — Excel L1 COM + Adapter 规范化
 
-> 周期 6~8 周　状态：**InProgress（2026-11-30）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 已完成；ADR-0113 已 Accepted（2026-11-30）；`DRIFT-426-1` 仍等待 ADR/spec 裁决。
+> 周期 6~8 周　状态：**InProgress（2026-12-01）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 已完成；ADR-0113 与 ADR-0114 已 Accepted；TASK-427 phase-specific identity journal 处于 Review，`DRIFT-426-1` 已 Resolved。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
 > TASK-372 真实 Excel
@@ -191,6 +191,7 @@
 | 6n helper control journal | **TASK-424 ✅** | Windows platform / helper control contract | `tasks/TASK-424-excel-helper-control-journal.md` | Done：schema v1 封闭 control envelope、start-session 受信身份绑定与 create-new phase journal 已过 6 个专项测试及全量门禁；PR #907 checks 11/11 success，merge `5c465a3`，main CI `46392690152` success；仍不接 production control loop、Host launch/recovery、COM save 或 Tool surface |
 | 6o Host launch/recovery | **TASK-425 ✅** | Windows platform / helper Host supervisor | `tasks/TASK-425-excel-save-helper-host-supervisor.md` | Done: test-only Host launch, complete helper identity, bounded reap, and journal recovery decision; PR #915 checks 11/11, merge `b13b74d`, main CI `46454516318` success; no Excel/COM or production surface |
 | 6p contract audit | **TASK-426 ✅** | Windows platform / contract audit | `tasks/TASK-426-excel-helper-control-recovery-contract.md` | Done：确认 TASK-424 phase journal 缺 `excel_identity` / `workbook_path`，与 TASK-425 exact-field recovery parser 不兼容；PR #923 merge `c9d7fa1` / main CI `46518750687` success；`DRIFT-426-1` 仍等待 ADR/spec 裁决 |
+| 6q phase identity journal | **TASK-427 Review** | Windows platform / helper journal | `tasks/TASK-427-excel-phase-identity-journal.md` | Review：ADR-0114 解决 `DRIFT-426-1`；单一 journal family、`request_id` / `workbook_path` 全阶段必填、`excel_identity` 仅在 `starting/open` 可为 `null`，其余 phase 必须完整；null identity 恢复永不 kill，helper live 等待、否则 incident；不接 production control loop 或 Tool surface |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 

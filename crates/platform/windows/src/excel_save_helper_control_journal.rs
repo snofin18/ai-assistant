@@ -11,10 +11,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
-use crate::cdp::{encode, object, string, unsigned};
+use crate::cdp::{JsonValue, encode, object, string, unsigned};
 
 use super::{
-    CONTROL_SCHEMA_VERSION, ControlEnvelope, Phase, control_invalid, encode_helper_identity,
+    CONTROL_SCHEMA_VERSION, JournalBinding, Phase, control_invalid, encode_excel_identity,
+    encode_helper_identity,
 };
 
 pub(super) const MAX_ACTIVE_JOURNALS_PER_SESSION: usize = 8;
@@ -41,7 +42,7 @@ impl PhaseJournalStore {
     pub(super) fn publish(
         &mut self,
         phase: Phase,
-        envelope: &ControlEnvelope,
+        binding: &JournalBinding<'_>,
         created_at_utc: u64,
     ) -> PlatformResult<PathBuf> {
         if self.published_count >= MAX_ACTIVE_JOURNALS_PER_SESSION {
@@ -51,7 +52,7 @@ impl PhaseJournalStore {
             ));
         }
         validate_journal_root(&self.root)?;
-        let content = render_journal(phase, envelope, created_at_utc)?;
+        let content = render_journal(phase, binding, created_at_utc)?;
         let sequence = NEXT_JOURNAL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         if sequence == 0 {
             return Err(control_invalid(
@@ -64,7 +65,7 @@ impl PhaseJournalStore {
             .as_nanos();
         let file_name = format!(
             "excel-save-helper-{}-{}-{sequence:016x}-{timestamp:032x}.json",
-            envelope.session_id,
+            binding.session_id,
             phase.as_str()
         );
         if file_name.len() > MAX_JOURNAL_FILE_NAME_BYTES {
@@ -122,24 +123,29 @@ fn validate_journal_root(root: &Path) -> PlatformResult<()> {
 
 fn render_journal(
     phase: Phase,
-    envelope: &ControlEnvelope,
+    binding: &JournalBinding<'_>,
     created_at_utc: u64,
 ) -> PlatformResult<String> {
+    let excel_identity = binding
+        .excel_identity
+        .map_or(JsonValue::Null, encode_excel_identity);
     let content = encode(&object([
         (
             "schema_version",
             unsigned(u64::from(CONTROL_SCHEMA_VERSION)),
         ),
-        ("request_id", string(envelope.request_id.clone())),
-        ("task_id", unsigned(envelope.task_id)),
-        ("session_id", unsigned(envelope.session_id)),
+        ("request_id", string(binding.request_id.to_owned())),
+        ("task_id", unsigned(binding.task_id)),
+        ("session_id", unsigned(binding.session_id)),
         (
             "helper_identity",
-            encode_helper_identity(&envelope.helper_identity),
+            encode_helper_identity(binding.helper_identity),
         ),
+        ("excel_identity", excel_identity),
+        ("workbook_path", string(binding.workbook_path.to_owned())),
         ("phase", string(phase.as_str())),
         ("created_at_utc", unsigned(created_at_utc)),
-        ("deadline_utc", unsigned(envelope.request_deadline_utc)),
+        ("deadline_utc", unsigned(binding.deadline_utc)),
         ("result_summary", string("accepted")),
     ])) + "\n";
     if content.len() > MAX_JOURNAL_CONTENT_BYTES {

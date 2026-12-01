@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
@@ -15,6 +15,8 @@ use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
 use super::{ProcessIdentity, same_image_path, supervisor_invalid, supervisor_path_io_error};
 
 const RECOVERY_SCHEMA_VERSION: u16 = 1;
+const MAX_REQUEST_ID_BYTES: usize = 64;
+const MAX_PIPE_NONCE_BYTES: usize = 128;
 const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
 const MAX_RESULT_SUMMARY_BYTES: usize = 256;
 const MAX_RECOVERY_JOURNAL_BYTES: usize = 131_072;
@@ -44,19 +46,48 @@ impl RecoveryPhase {
             ))),
         }
     }
+
+    const fn allows_missing_excel_identity(self) -> bool {
+        matches!(self, Self::Starting | Self::Open)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecoveryHelperIdentity {
+    process: ProcessIdentity,
+    pipe_nonce: String,
+}
+
+impl RecoveryHelperIdentity {
+    fn validate(&self) -> PlatformResult<()> {
+        self.process.validate("helper")?;
+        if self.pipe_nonce.is_empty()
+            || self.pipe_nonce.len() > MAX_PIPE_NONCE_BYTES
+            || !self
+                .pipe_nonce
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(supervisor_invalid(
+                "recovery journal helper pipe nonce is invalid",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Bounded recovery journal read from helper-owned durable storage.
 ///
-/// Validation checks exact schema version, complete helper and Excel
-/// identities, task/session ids, workbook path shape, and deadline. Parsing and
-/// validation have no side effects and are idempotent.
+/// Validation checks exact schema version, request/task/session ids, the
+/// phase-specific Excel identity rule, workbook path shape, and deadline.
+/// Parsing and validation have no side effects and are idempotent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RecoveryJournal {
+    request_id: String,
     task_id: u64,
     session_id: u64,
-    helper_identity: ProcessIdentity,
-    excel_identity: ProcessIdentity,
+    helper_identity: RecoveryHelperIdentity,
+    excel_identity: Option<ProcessIdentity>,
     workbook_path: String,
     phase: RecoveryPhase,
     created_at_utc: u64,
@@ -66,14 +97,34 @@ pub(super) struct RecoveryJournal {
 
 impl RecoveryJournal {
     fn validate(&self, now_utc: u64) -> PlatformResult<()> {
+        if self.request_id.is_empty()
+            || self.request_id.len() > MAX_REQUEST_ID_BYTES
+            || !self
+                .request_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(supervisor_invalid("recovery journal request id is invalid"));
+        }
         if self.task_id == 0 || self.session_id == 0 {
             return Err(supervisor_invalid(
                 "recovery journal task and session ids must be non-zero",
             ));
         }
-        self.helper_identity.validate("helper")?;
-        self.excel_identity.validate("Excel")?;
-        if !is_valid_absolute_path(&self.workbook_path, MAX_EXECUTABLE_PATH_BYTES)
+        self.helper_identity.validate()?;
+        match (
+            &self.excel_identity,
+            self.phase.allows_missing_excel_identity(),
+        ) {
+            (Some(identity), _) => identity.validate("Excel")?,
+            (None, true) => {}
+            (None, false) => {
+                return Err(supervisor_invalid(
+                    "recovery journal Excel identity is required for this phase",
+                ));
+            }
+        }
+        if !is_valid_local_workbook_path(&self.workbook_path)
             || !Path::new(&self.workbook_path)
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"))
@@ -143,22 +194,23 @@ pub enum RecoveryAction {
 /// always prevents Excel cleanup.
 pub const fn decide_recovery_action(
     helper: RecoveryProcessState,
-    excel: RecoveryProcessState,
+    excel: Option<RecoveryProcessState>,
 ) -> RecoveryAction {
     match (helper, excel) {
         (
             RecoveryProcessState::Matching,
-            RecoveryProcessState::Matching | RecoveryProcessState::Missing,
+            None | Some(RecoveryProcessState::Matching | RecoveryProcessState::Missing),
         ) => RecoveryAction::WaitForHelper,
-        (RecoveryProcessState::Missing, RecoveryProcessState::Matching) => {
+        (RecoveryProcessState::Missing, None) => RecoveryAction::Incident,
+        (RecoveryProcessState::Missing, Some(RecoveryProcessState::Matching)) => {
             RecoveryAction::TerminateExcel
         }
-        (RecoveryProcessState::Missing, RecoveryProcessState::Missing) => {
+        (RecoveryProcessState::Missing, Some(RecoveryProcessState::Missing)) => {
             RecoveryAction::RemoveJournal
         }
         (
             RecoveryProcessState::Missing | RecoveryProcessState::Matching,
-            RecoveryProcessState::IdentityMismatch | RecoveryProcessState::AccessDenied,
+            Some(RecoveryProcessState::IdentityMismatch | RecoveryProcessState::AccessDenied),
         )
         | (RecoveryProcessState::IdentityMismatch | RecoveryProcessState::AccessDenied, _) => {
             RecoveryAction::Incident
@@ -184,6 +236,7 @@ pub(super) fn parse_recovery_journal(
         &value,
         &[
             "schema_version",
+            "request_id",
             "task_id",
             "session_id",
             "helper_identity",
@@ -226,13 +279,14 @@ fn recovery_journal_from_fields(
     fields: &BTreeMap<String, JsonValue>,
 ) -> PlatformResult<RecoveryJournal> {
     Ok(RecoveryJournal {
+        request_id: required_string(fields, "request_id")?.to_owned(),
         task_id: required_u64(fields, "task_id")?,
         session_id: required_u64(fields, "session_id")?,
-        helper_identity: parse_process_identity(
-            required_value(fields, "helper_identity")?,
-            "helper",
-        )?,
-        excel_identity: parse_process_identity(required_value(fields, "excel_identity")?, "Excel")?,
+        helper_identity: parse_recovery_helper_identity(required_value(
+            fields,
+            "helper_identity",
+        )?)?,
+        excel_identity: parse_optional_process_identity(required_value(fields, "excel_identity")?)?,
         workbook_path: required_string(fields, "workbook_path")?.to_owned(),
         phase: RecoveryPhase::parse(required_string(fields, "phase")?)?,
         created_at_utc: required_u64(fields, "created_at_utc")?,
@@ -302,6 +356,38 @@ fn parse_process_identity(value: &JsonValue, context: &str) -> PlatformResult<Pr
     Ok(identity)
 }
 
+fn parse_recovery_helper_identity(value: &JsonValue) -> PlatformResult<RecoveryHelperIdentity> {
+    let fields = exact_object(
+        value,
+        &[
+            "process_id",
+            "start_time_100ns",
+            "executable_path",
+            "pipe_nonce",
+        ],
+        "helper identity",
+    )?;
+    let identity = RecoveryHelperIdentity {
+        process: ProcessIdentity {
+            process_id: u32::try_from(required_u64(fields, "process_id")?)
+                .map_err(|_| supervisor_invalid("helper process id exceeds u32"))?,
+            start_time_100ns: required_u64(fields, "start_time_100ns")?,
+            executable_path: required_string(fields, "executable_path")?.to_owned(),
+        },
+        pipe_nonce: required_string(fields, "pipe_nonce")?.to_owned(),
+    };
+    identity.validate()?;
+    Ok(identity)
+}
+
+fn parse_optional_process_identity(value: &JsonValue) -> PlatformResult<Option<ProcessIdentity>> {
+    if matches!(value, JsonValue::Null) {
+        Ok(None)
+    } else {
+        parse_process_identity(value, "Excel").map(Some)
+    }
+}
+
 fn exact_object<'value>(
     value: &'value JsonValue,
     expected: &[&str],
@@ -351,21 +437,34 @@ fn is_valid_absolute_path(path: &str, maximum_bytes: usize) -> bool {
         && Path::new(path).is_absolute()
 }
 
+fn is_valid_local_workbook_path(path: &str) -> bool {
+    is_valid_absolute_path(path, MAX_EXECUTABLE_PATH_BYTES)
+        && matches!(
+            Path::new(path).components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        )
+}
+
 fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
     encode(&object([
         (
             "schema_version",
             unsigned(u64::from(RECOVERY_SCHEMA_VERSION)),
         ),
+        ("request_id", string(journal.request_id.clone())),
         ("task_id", unsigned(journal.task_id)),
         ("session_id", unsigned(journal.session_id)),
         (
             "helper_identity",
-            encode_process_identity(&journal.helper_identity),
+            encode_recovery_helper_identity(&journal.helper_identity),
         ),
         (
             "excel_identity",
-            encode_process_identity(&journal.excel_identity),
+            journal
+                .excel_identity
+                .as_ref()
+                .map_or(JsonValue::Null, encode_process_identity),
         ),
         ("workbook_path", string(journal.workbook_path.clone())),
         ("phase", string(recovery_phase_name(journal.phase))),
@@ -373,6 +472,24 @@ fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
         ("deadline_utc", unsigned(journal.deadline_utc)),
         ("result_summary", string(journal.result_summary.clone())),
     ]))
+}
+
+fn encode_recovery_helper_identity(identity: &RecoveryHelperIdentity) -> JsonValue {
+    object([
+        (
+            "process_id",
+            unsigned(u64::from(identity.process.process_id)),
+        ),
+        (
+            "start_time_100ns",
+            unsigned(identity.process.start_time_100ns),
+        ),
+        (
+            "executable_path",
+            string(identity.process.executable_path.clone()),
+        ),
+        ("pipe_nonce", string(identity.pipe_nonce.clone())),
+    ])
 }
 
 fn encode_process_identity(identity: &ProcessIdentity) -> JsonValue {

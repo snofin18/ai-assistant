@@ -160,14 +160,14 @@ fn test_supervisor_recovery_never_cleans_excel_while_helper_is_live() {
     assert_eq!(
         decide_recovery_action(
             RecoveryProcessState::Matching,
-            RecoveryProcessState::Matching
+            Some(RecoveryProcessState::Matching)
         ),
         RecoveryAction::WaitForHelper
     );
     assert_eq!(
         decide_recovery_action(
             RecoveryProcessState::Missing,
-            RecoveryProcessState::Matching
+            Some(RecoveryProcessState::Matching)
         ),
         RecoveryAction::TerminateExcel
     );

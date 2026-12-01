@@ -78,15 +78,18 @@ journal 至少记录：
 
 ```text
 schema_version
-helper_pid
-helper_start_time_100ns
-helper_executable_path
-pipe_nonce
-excel_pid
-excel_start_time_100ns
-excel_executable_path
+request_id
 task_id
 session_id
+helper_identity
+  process_id
+  start_time_100ns
+  executable_path
+  pipe_nonce
+excel_identity
+  process_id
+  start_time_100ns
+  executable_path
 workbook_path
 phase
 created_at_utc
@@ -94,13 +97,26 @@ deadline_utc
 result_summary
 ```
 
+`request_id` 与 `workbook_path` 在所有 phase 必填。`excel_identity` 使用同一字段
+承载完整 object 或 `null`：
+
+| phase | `excel_identity` |
+|---|---|
+| `starting` / `open` | 允许 `null` 或完整 object |
+| `writing` / `saved` / `closing` / `terminal` | 必须完整 object |
+
+`null` 只表示 Excel 尚未完成身份验证，不表示没有 owned Excel。`open_writable`
+必须携带与 `start_session` 相同的 workbook path 和完整 Excel identity；只有
+成功发布 `writing` journal 后才进入可写状态。
+
 硬边界：
 
 - 仓库外单 root；
-- 最多 8 个 active journal；
+- 单一 journal family；最多 8 个 active journal / session；
 - 单条记录有固定 UTF-8/字段上限；
 - 新建使用 create-new，原子发布；
-- 身份缺失、未知 phase、重复唯一键、路径逃逸或权限不足均 fail-closed；
+- 身份缺失、未知 phase、重复唯一键、路径逃逸、`starting/open` 之外的 null
+  Excel identity 或权限不足均 fail-closed；
 - 不得把 token、完整文件内容或 COM 指针写入 journal。
 
 ## 5. 状态机
@@ -113,6 +129,9 @@ starting
   -> closing
   -> terminal
 ```
+
+`starting/open` 可在 Excel 尚未创建或完成身份验证时发布 journal；进入 `writing`
+前必须由 `open_writable` 补齐并验证完整 Excel identity。
 
 失败分支：
 
@@ -172,10 +191,11 @@ helper 检测 pipe/heartbeat disconnect 后：
 Recovery supervisor：
 
 1. 读取 journal；
-2. 验证 helper 和 Excel 完整身份；
-3. 若 helper 已退出但 Excel 仍存在，只处理匹配的 Excel 进程树；
-4. 若身份不完整或访问拒绝，不 kill，返回 incident；
-5. 清理成功后删除 journal。
+2. 验证 helper 完整身份与 phase-specific Excel identity；
+3. Excel identity 为 `null` 时不得 kill；helper 仍匹配则等待，否则返回 incident；
+4. 若 helper 已退出但 Excel identity 非空且仍匹配，只处理匹配的 Excel 进程树；
+5. 若身份不完整或访问拒绝，不 kill，返回 incident；
+6. 只有 helper/Excel 均确认不存在时才删除 journal。
 
 ### Host restart
 
