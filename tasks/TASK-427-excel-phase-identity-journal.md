@@ -1,6 +1,6 @@
 # TASK-427 Excel save-helper phase-specific identity journal
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper journal contract
 
 ---
@@ -171,7 +171,7 @@ git diff --check
 - [x] `starting/open` null identity 与其余 phase required identity 均有正负测试。
 - [x] identity 缺失时 recovery 永不 kill，helper live/missing/denied 分支覆盖。
 - [x] `DRIFT-426-1` 标记 Resolved，production surface 仍关闭。
-- [ ] PR/CI/merge/main CI 证据完成（实现 PR 创建后回填）。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -197,7 +197,11 @@ git diff --check
 ### 8. 外部证据
 
 - 分支：`codex/task-427-phase-identity-journal`。
-- PR / checks / merge / post-merge main CI：pending。
+- PR #933 checks 11/11 success（review-fix head；Windows 既有 watchdog flake
+  经失败 job 重跑后通过）。
+- merge `b6f77347f3f7faa699cab91a6ff4cc7cc3f56f63`。
+- post-merge main CI `46593980183` success（Windows 同 flake 重跑后通过）。
+- strict rollout audit：`bash=9 / cmd=0 / missing=0`。
 
 ### 9. 给审阅者的关注点
 
@@ -215,5 +219,6 @@ git diff --check
 - 已在三处 control 校验统一加入 NUL 拒绝；补 helper `pipe_nonce` journal 断言，
   以及 `IdentityMismatch/AccessDenied + null identity` 的显式 incident 测试。
 - review-fix 专项 7/7 + supervisor 12/12、platform lib 213 passed / 8 ignored、
-  workspace/doctest、fmt 与 host/Linux/macOS clippy 已复跑通过；PR #933 新 head
-  的 CI 待完成。
+  workspace/doctest、fmt 与 host/Linux/macOS clippy 已复跑通过。
+- 独立审查复核 `no P0-P2`；PR #933 最新 head checks 11/11 success，merge
+  `b6f7734`，post-merge main CI `46593980183` success。
