@@ -169,7 +169,7 @@ COM save、ToolBus、`tools.json`、rollback 与 assembly 保持关闭。
 ### 8. 新增长期记忆
 
 本卡把 `DRIFT-426-1` 留在审计与 LEDGER；未改 `docs/memory/*`，避免在本卡 write scope
-之外追加长期记忆。最终 rollout audit：`bash=62`、`cmd=0`、`missing=0`
+之外追加长期记忆。最终 rollout audit：`bash=70`、`cmd=0`、`missing=0`
 （此前计数均是中间快照，最终值以本轮提交为准）。
 
 ### 9. 给审阅者的关注点
