@@ -121,6 +121,7 @@ impl HelperIdentity {
             || self.start_time_100ns == 0
             || self.executable_path.is_empty()
             || self.executable_path.len() > MAX_EXECUTABLE_PATH_BYTES
+            || self.executable_path.contains('\0')
             || !Path::new(&self.executable_path).is_absolute()
             || self.pipe_nonce.is_empty()
             || self.pipe_nonce.len() > MAX_PIPE_NONCE_BYTES

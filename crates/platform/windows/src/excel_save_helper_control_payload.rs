@@ -40,6 +40,7 @@ impl ExcelIdentity {
             || self.start_time_100ns == 0
             || self.executable_path.is_empty()
             || self.executable_path.len() > MAX_EXECUTABLE_PATH_BYTES
+            || self.executable_path.contains('\0')
             || !Path::new(&self.executable_path).is_absolute()
         {
             return Err(control_invalid(
@@ -137,6 +138,7 @@ fn validate_workbook_path(workbook_path: &str) -> PlatformResult<()> {
     );
     if workbook_path.is_empty()
         || workbook_path.len() > MAX_WORKBOOK_PATH_BYTES
+        || workbook_path.contains('\0')
         || !path.is_absolute()
         || !is_local_drive
         || !path

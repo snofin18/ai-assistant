@@ -170,6 +170,8 @@ fn test_recovery_decision_matrix_fails_closed() {
         decide_recovery_action(Missing, Some(AccessDenied)),
         Incident
     );
+    assert_eq!(decide_recovery_action(IdentityMismatch, None), Incident);
+    assert_eq!(decide_recovery_action(AccessDenied, None), Incident);
     assert_eq!(
         decide_recovery_action(IdentityMismatch, Some(Matching)),
         Incident

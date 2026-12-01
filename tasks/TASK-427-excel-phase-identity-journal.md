@@ -206,3 +206,14 @@ git diff --check
 - 重点检查 control/recovery 的 nested `helper_identity` 是否严格同构，尤其是
   `pipe_nonce` 缺失或非法时是否 fail-closed。
 - 本卡仍为 test-only 私有契约，不应被审阅为 production control loop 已启用。
+
+### 10. 独立审查修复（2026-12-01）
+
+- 独立审查发现 P2：control 端对 workbook path、helper executable path、Excel
+  executable path 未拒绝内嵌 NUL，而 recovery parser 会拒绝，可能产出无法恢复的
+  journal。
+- 已在三处 control 校验统一加入 NUL 拒绝；补 helper `pipe_nonce` journal 断言，
+  以及 `IdentityMismatch/AccessDenied + null identity` 的显式 incident 测试。
+- review-fix 专项 7/7 + supervisor 12/12、platform lib 213 passed / 8 ignored、
+  workspace/doctest、fmt 与 host/Linux/macOS clippy 已复跑通过；PR #933 新 head
+  的 CI 待完成。

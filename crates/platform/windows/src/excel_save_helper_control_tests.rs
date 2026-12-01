@@ -230,6 +230,13 @@ fn test_control_envelope_fields_and_payload_are_exact_and_bounded() -> PlatformR
             },
             ..envelope(MessageKind::Heartbeat, "identity")
         },
+        ControlEnvelope {
+            helper_identity: HelperIdentity {
+                executable_path: "C:\\helper\\bad\0.exe".to_owned(),
+                ..helper_identity()
+            },
+            ..envelope(MessageKind::Heartbeat, "identity-nul")
+        },
     ];
     for invalid in invalid_cases {
         assert!(invalid.validate(100).is_err());
@@ -319,6 +326,15 @@ fn test_payload_path_and_excel_identity_are_bound() -> PlatformResult<()> {
     };
     assert!(session.accept(&remote_path, 100).is_err());
     assert_eq!(session.phase, Phase::Starting);
+    let nul_path = ControlEnvelope {
+        payload: object([
+            ("operation", string("start_session")),
+            ("workbook_path", string("C:\\work\\bad\0.xlsx")),
+        ]),
+        ..start_envelope("nul-path")
+    };
+    assert!(session.accept(&nul_path, 100).is_err());
+    assert_eq!(session.phase, Phase::Starting);
 
     assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     assert_eq!(
@@ -344,6 +360,22 @@ fn test_payload_path_and_excel_identity_are_bound() -> PlatformResult<()> {
         ..open_envelope("drifted-path")
     };
     assert!(session.accept(&drifted_path, 100).is_err());
+    assert_eq!(session.phase, Phase::Open);
+    assert!(session.excel_identity.is_none());
+
+    let nul_identity = ExcelIdentity {
+        executable_path: "C:\\Office\\EXCEL\0.EXE".to_owned(),
+        ..excel_identity()
+    };
+    let nul_excel_identity = ControlEnvelope {
+        payload: object([
+            ("operation", string("open_writable")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+            ("excel_identity", encode_excel_identity(&nul_identity)),
+        ]),
+        ..open_envelope("nul-excel-identity")
+    };
+    assert!(session.accept(&nul_excel_identity, 100).is_err());
     assert_eq!(session.phase, Phase::Open);
     assert!(session.excel_identity.is_none());
 
@@ -409,6 +441,16 @@ fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
     assert_eq!(
         starting.get("workbook_path").and_then(JsonValue::as_str),
         Some(WORKBOOK_PATH)
+    );
+    let helper_identity = starting
+        .get("helper_identity")
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| control_invalid("starting journal helper identity is missing"))?;
+    assert_eq!(
+        helper_identity
+            .get("pipe_nonce")
+            .and_then(JsonValue::as_str),
+        Some("nonce-41")
     );
     assert_eq!(starting.get("excel_identity"), Some(&JsonValue::Null));
     assert_eq!(
