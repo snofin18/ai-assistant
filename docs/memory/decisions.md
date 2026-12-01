@@ -351,3 +351,6 @@
 ## 2026-11-30 追加（ADR-0113，Accepted）
 
 - [2026-11-30][DECISION][src:ADR-0113，人类明确批准；TASK-421] **Excel T2.2 production save 采用独立 helper process**：每个 save task 最多一个 helper、一个 Excel application；IPC 只允许本地带 nonce 的 NamedPipe、认证 framing 与封闭消息集；helper/Excel 都必须用 PID + creation FILETIME + executable path 校验，journal 仓库外有界并保持 `starting -> open -> writing -> saved -> closing -> terminal`；Host/helper crash 先读 journal 与身份再恢复或终止。本 ADR 只批准长期契约，不授权 helper、IPC、COM save、ToolBus、`tools.json`、rollback 或 assembly 实现；真实崩溃验收与 production gate 未完成前 production Excel surface 继续 NO-GO。
+## 2026-12-01 追加（ADR-0114，Accepted）
+
+- [2026-12-01][DECISION][src:ADR-0114，人类要求按优化项裁决 `DRIFT-426-1`；TASK-427] **Excel save-helper journal 采用单一 phase-specific identity schema**：control 与 recovery 共用一份 journal family，`request_id` 与 `workbook_path` 全 phase 必填；`excel_identity` 在 `starting/open` 可为 `null`，在 `writing/saved/closing/terminal` 必须是完整 PID + creation FILETIME + executable path object。`null` 只表示 Excel 尚未完成验证，不代表没有 owned Excel；恢复时 null identity 永不触发 Excel kill，helper 仍匹配则等待，否则 incident。单 session 8 文件上限、create-new/fsync、封闭 exact fields、deadline 与 production gate 均不变。

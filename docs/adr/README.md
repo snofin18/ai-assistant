@@ -133,8 +133,9 @@
 | **0111** | `0111-excel-t21-runner-injection-boundary.md` | **Accepted** | `platform-windows` 持有窄公共 Excel COM worker handle，`agent-core` 保留领域适配；TASK-401 只开放 create/PID/read-only open/cell text/read/close/shutdown 与 ignored 真机验收，不向 `platform/api` 增加 Excel 专用 trait，生产 tools/ToolBus 继续为空（人类 2026-11-25 批准 TASK-401） |
 | **0112** | `0112-excel-t21-reader-surface.md` | **Accepted** | TASK-402 在 platform-windows 扩展完整 Excel T2.1 只读面：owned identity、workbook/worksheet/name/calculation snapshot、value2/formula/text range、fingerprint 与 ownership；agent-core 只做私有领域映射，生产 tools/ToolBus 继续为空 |
 | **0113** | `0113-excel-t22-production-save-helper.md` | **Accepted** | Excel T2.2 production save 采用独立 helper process：完整 helper/Excel identity、NamedPipe 认证、有界 journal、save/rollback、Host crash 恢复与 production gate；2026-11-30 人类批准，spec 同步 Accepted，实现与 production 注册仍由后续独立卡把关（TASK-421） |
+| **0114** | `0114-excel-save-helper-phase-identity.md` | **Accepted** | 解决 `DRIFT-426-1`：保留单一 journal family，`request_id` / `workbook_path` 全阶段必填，`excel_identity` 仅 `starting/open` 可为 `null`；`writing/saved/closing/terminal` 必须完整，null identity 永不触发 Excel kill（2026-12-01 人类要求按优化项裁决；TASK-427） |
 
-**下一个可用编号：0114**（= §1 与 §2 已用最大号 **0113** + 1；由 `cargo run -p xtask -- adr-index`
+**下一个可用编号：0115**（= §1 与 §2 已用最大号 **0114** + 1；由 `cargo run -p xtask -- adr-index`
 的 `adr/next-number-wrong` 规则机器校验，写错即红灯）。
 
 **0027 不是新的可用号** —— 它已被“`#[allow]` 的唯一合法位置”这条决策占用；该号现已由

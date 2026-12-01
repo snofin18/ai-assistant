@@ -46,10 +46,14 @@ fn process_identity(process_id: u32, executable_path: &str) -> ProcessIdentity {
 
 fn recovery_journal() -> RecoveryJournal {
     RecoveryJournal {
+        request_id: "open".to_owned(),
         task_id: 7,
         session_id: 9,
-        helper_identity: process_identity(41, r"C:\helper\assistant-excel-save-helper.exe"),
-        excel_identity: process_identity(43, r"C:\Office\EXCEL.EXE"),
+        helper_identity: RecoveryHelperIdentity {
+            process: process_identity(41, r"C:\helper\assistant-excel-save-helper.exe"),
+            pipe_nonce: "nonce-41".to_owned(),
+        },
+        excel_identity: Some(process_identity(43, r"C:\Office\EXCEL.EXE")),
         workbook_path: r"C:\work\book.xlsx".to_owned(),
         phase: RecoveryPhase::Writing,
         created_at_utc: 100,
@@ -78,6 +82,15 @@ fn test_recovery_journal_round_trip_and_exact_bounds() -> PlatformResult<()> {
 
     let missing = encoded.replace("\"task_id\":7,", "");
     assert!(parse_recovery_journal(missing.as_bytes(), 100).is_err());
+
+    let missing_workbook = encoded.replace(",\"workbook_path\":\"C:\\\\work\\\\book.xlsx\"", "");
+    assert!(parse_recovery_journal(missing_workbook.as_bytes(), 100).is_err());
+
+    let missing_pipe_nonce = encoded.replace("\"pipe_nonce\":\"nonce-41\",", "");
+    assert!(parse_recovery_journal(missing_pipe_nonce.as_bytes(), 100).is_err());
+
+    let missing_request = encoded.replace("\"request_id\":\"open\",", "");
+    assert!(parse_recovery_journal(missing_request.as_bytes(), 100).is_err());
 
     let duplicate = encoded.replace("\"task_id\":7,", "\"task_id\":7,\"task_id\":7,");
     assert!(parse_recovery_journal(duplicate.as_bytes(), 100).is_err());
@@ -115,6 +128,15 @@ fn test_recovery_journal_rejects_identity_and_schema_drift() {
 
     let bad_workbook = encoded.replace(r"C:\\work\\book.xlsx", r"C:\\work\\book.txt");
     assert!(parse_recovery_journal(bad_workbook.as_bytes(), 100).is_err());
+    let remote_workbook = encoded.replace(r"C:\\work\\book.xlsx", r"\\\\server\\share\\book.xlsx");
+    assert!(parse_recovery_journal(remote_workbook.as_bytes(), 100).is_err());
+
+    let bad_request = encoded.replace("\"request_id\":\"open\"", "\"request_id\":\"bad!id\"");
+    assert!(parse_recovery_journal(bad_request.as_bytes(), 100).is_err());
+
+    let bad_pipe_nonce =
+        encoded.replace("\"pipe_nonce\":\"nonce-41\"", "\"pipe_nonce\":\"bad!id\"");
+    assert!(parse_recovery_journal(bad_pipe_nonce.as_bytes(), 100).is_err());
 }
 
 #[test]
@@ -122,15 +144,69 @@ fn test_recovery_decision_matrix_fails_closed() {
     use RecoveryAction::{Incident, RemoveJournal, TerminateExcel, WaitForHelper};
     use RecoveryProcessState::{AccessDenied, IdentityMismatch, Matching, Missing};
 
-    assert_eq!(decide_recovery_action(Matching, Matching), WaitForHelper);
-    assert_eq!(decide_recovery_action(Matching, Missing), WaitForHelper);
-    assert_eq!(decide_recovery_action(Missing, Matching), TerminateExcel);
-    assert_eq!(decide_recovery_action(Missing, Missing), RemoveJournal);
-    assert_eq!(decide_recovery_action(Missing, IdentityMismatch), Incident);
-    assert_eq!(decide_recovery_action(Missing, AccessDenied), Incident);
-    assert_eq!(decide_recovery_action(IdentityMismatch, Matching), Incident);
-    assert_eq!(decide_recovery_action(AccessDenied, Matching), Incident);
-    assert_eq!(decide_recovery_action(Matching, IdentityMismatch), Incident);
+    assert_eq!(
+        decide_recovery_action(Matching, Some(Matching)),
+        WaitForHelper
+    );
+    assert_eq!(
+        decide_recovery_action(Matching, Some(Missing)),
+        WaitForHelper
+    );
+    assert_eq!(decide_recovery_action(Matching, None), WaitForHelper);
+    assert_eq!(
+        decide_recovery_action(Missing, Some(Matching)),
+        TerminateExcel
+    );
+    assert_eq!(
+        decide_recovery_action(Missing, Some(Missing)),
+        RemoveJournal
+    );
+    assert_eq!(decide_recovery_action(Missing, None), Incident);
+    assert_eq!(
+        decide_recovery_action(Missing, Some(IdentityMismatch)),
+        Incident
+    );
+    assert_eq!(
+        decide_recovery_action(Missing, Some(AccessDenied)),
+        Incident
+    );
+    assert_eq!(decide_recovery_action(IdentityMismatch, None), Incident);
+    assert_eq!(decide_recovery_action(AccessDenied, None), Incident);
+    assert_eq!(
+        decide_recovery_action(IdentityMismatch, Some(Matching)),
+        Incident
+    );
+    assert_eq!(
+        decide_recovery_action(AccessDenied, Some(Matching)),
+        Incident
+    );
+    assert_eq!(
+        decide_recovery_action(Matching, Some(IdentityMismatch)),
+        Incident
+    );
+}
+
+#[test]
+fn test_recovery_journal_phase_specific_excel_identity() -> PlatformResult<()> {
+    let mut journal = recovery_journal();
+    for phase in [RecoveryPhase::Starting, RecoveryPhase::Open] {
+        journal.phase = phase;
+        journal.excel_identity = None;
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        assert_eq!(parse_recovery_journal(encoded.as_bytes(), 100)?, journal);
+    }
+    for phase in [
+        RecoveryPhase::Writing,
+        RecoveryPhase::Saved,
+        RecoveryPhase::Closing,
+        RecoveryPhase::Terminal,
+    ] {
+        journal.phase = phase;
+        journal.excel_identity = None;
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        assert!(parse_recovery_journal(encoded.as_bytes(), 100).is_err());
+    }
+    Ok(())
 }
 
 #[test]

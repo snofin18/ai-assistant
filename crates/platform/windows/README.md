@@ -163,6 +163,12 @@
   exact-field schema v1 and never cleans Excel while the helper remains live. This harness
   does not connect to production Host runtime, task-end caller, COM save, `ToolBus`,
   `tools.json`, rollback, or assembly.
+- **Excel save-helper phase identity is now a single test-only schema** (TASK-427 /
+  ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
+  every phase. `excel_identity` may be `null` only for `starting/open`; it must be
+  complete for `writing/saved/closing/terminal`. Recovery never kills Excel from a
+  null identity: it waits while the helper matches and otherwise returns incident.
+  This remains a private contract and does not open production control or Tool surface.
 - **UIPI（完整性级别）**：目标进程完整性级别高于本进程时，`ElementFromHandle` 等调用返回
   `E_ACCESSDENIED` → `PlatformPermission`。**不**自动提权、**不**绕过。
 - **无缓存**：每次属性读都是一次跨进程 COM 调用（**未使用** `IUIAutomationCacheRequest`）。

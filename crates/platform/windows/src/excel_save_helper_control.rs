@@ -26,14 +26,18 @@ const CONTROL_SCHEMA_VERSION: u16 = 1;
 const MAX_REQUEST_ID_BYTES: usize = 64;
 const MAX_PIPE_NONCE_BYTES: usize = 128;
 const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
+const MAX_WORKBOOK_PATH_BYTES: usize = 32_768;
 const MAX_CONTROL_PAYLOAD_BYTES: usize = 262_144;
 const MAX_CONTROL_ENVELOPE_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES + 65_536;
 const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
 
 #[path = "excel_save_helper_control_journal.rs"]
 mod journal;
+#[path = "excel_save_helper_control_payload.rs"]
+mod payload;
 
 use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, PhaseJournalStore, journal_io_error};
+use payload::{ControlPayload, ExcelIdentity, encode_excel_identity, parse_control_payload};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MessageKind {
@@ -117,6 +121,7 @@ impl HelperIdentity {
             || self.start_time_100ns == 0
             || self.executable_path.is_empty()
             || self.executable_path.len() > MAX_EXECUTABLE_PATH_BYTES
+            || self.executable_path.contains('\0')
             || !Path::new(&self.executable_path).is_absolute()
             || self.pipe_nonce.is_empty()
             || self.pipe_nonce.len() > MAX_PIPE_NONCE_BYTES
@@ -282,21 +287,33 @@ fn parse_helper_identity(value: &JsonValue) -> PlatformResult<HelperIdentity> {
     Ok(identity)
 }
 
+struct JournalBinding<'a> {
+    request_id: &'a str,
+    task_id: u64,
+    session_id: u64,
+    helper_identity: &'a HelperIdentity,
+    workbook_path: &'a str,
+    excel_identity: Option<&'a ExcelIdentity>,
+    deadline_utc: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BoundSession {
     schema_version: u16,
     task_id: u64,
     session_id: u64,
     helper_identity: HelperIdentity,
+    workbook_path: String,
 }
 
 impl BoundSession {
-    fn from_envelope(envelope: &ControlEnvelope) -> Self {
+    fn from_envelope(envelope: &ControlEnvelope, workbook_path: String) -> Self {
         Self {
             schema_version: envelope.schema_version,
             task_id: envelope.task_id,
             session_id: envelope.session_id,
             helper_identity: envelope.helper_identity.clone(),
+            workbook_path,
         }
     }
 
@@ -312,6 +329,7 @@ struct ControlSession {
     phase: Phase,
     trusted_helper_identity: HelperIdentity,
     bound_session: Option<BoundSession>,
+    excel_identity: Option<ExcelIdentity>,
     accepted_request_ids: VecDeque<String>,
     journal: PhaseJournalStore,
 }
@@ -326,13 +344,13 @@ impl ControlSession {
             phase: Phase::Starting,
             trusted_helper_identity,
             bound_session: None,
+            excel_identity: None,
             accepted_request_ids: VecDeque::new(),
             journal,
         })
     }
 
-    fn accept(&mut self, envelope: &ControlEnvelope, now_utc: u64) -> PlatformResult<Phase> {
-        envelope.validate(now_utc)?;
+    fn validate_request_sequence(&self, envelope: &ControlEnvelope) -> PlatformResult<()> {
         if self
             .accepted_request_ids
             .iter()
@@ -373,14 +391,73 @@ impl ControlSession {
                 "Excel save helper request identity does not match the trusted IPC peer",
             ));
         }
+        Ok(())
+    }
 
+    fn resolve_journal_values(
+        &self,
+        envelope: &ControlEnvelope,
+        payload: &ControlPayload<'_>,
+    ) -> PlatformResult<(String, Option<ExcelIdentity>)> {
+        match (payload, self.bound_session.as_ref()) {
+            (ControlPayload::StartSession { workbook_path }, None) => {
+                Ok(((*workbook_path).to_owned(), None))
+            }
+            (
+                ControlPayload::OpenWritable {
+                    workbook_path,
+                    excel_identity,
+                },
+                Some(bound),
+            ) => {
+                if bound.workbook_path != *workbook_path {
+                    return Err(control_invalid(
+                        "Excel save helper open_writable workbook path drifted from start_session",
+                    ));
+                }
+                Ok(((*workbook_path).to_owned(), Some(excel_identity.clone())))
+            }
+            (_, Some(bound)) => {
+                let excel_identity = if envelope.message_kind == MessageKind::Heartbeat {
+                    self.excel_identity.clone()
+                } else {
+                    Some(self.excel_identity.clone().ok_or_else(|| {
+                        control_invalid("Excel save helper request requires a bound Excel identity")
+                    })?)
+                };
+                Ok((bound.workbook_path.clone(), excel_identity))
+            }
+            (_, None) => Err(control_invalid(
+                "Excel save helper request arrived before start_session",
+            )),
+        }
+    }
+
+    fn accept(&mut self, envelope: &ControlEnvelope, now_utc: u64) -> PlatformResult<Phase> {
+        envelope.validate(now_utc)?;
+        self.validate_request_sequence(envelope)?;
+
+        let payload = parse_control_payload(envelope)?;
         let next_phase = transition(self.phase, envelope.message_kind)?;
         let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
+        let (workbook_path, excel_identity) = self.resolve_journal_values(envelope, &payload)?;
+        let binding = JournalBinding {
+            request_id: &envelope.request_id,
+            task_id: envelope.task_id,
+            session_id: envelope.session_id,
+            helper_identity: &envelope.helper_identity,
+            workbook_path: &workbook_path,
+            excel_identity: excel_identity.as_ref(),
+            deadline_utc: envelope.request_deadline_utc,
+        };
         for phase in phases {
-            self.journal.publish(phase, envelope, now_utc)?;
+            self.journal.publish(phase, &binding, now_utc)?;
         }
         if envelope.message_kind == MessageKind::StartSession {
-            self.bound_session = Some(BoundSession::from_envelope(envelope));
+            self.bound_session = Some(BoundSession::from_envelope(envelope, workbook_path));
+        }
+        if envelope.message_kind == MessageKind::OpenWritable {
+            self.excel_identity = excel_identity;
         }
         self.phase = next_phase;
         self.accepted_request_ids
