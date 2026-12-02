@@ -23,6 +23,7 @@ use windows::Win32::System::Pipes::{
 };
 use windows::core::PCWSTR;
 
+use crate::local_control::LocalControlTransportState;
 use crate::windows_io::{
     OwnedHandle, abort_on_drop_failure, create_event, last_error_transport, read_exact,
     transport_failure, wait_overlapped, win32_code, write_all,
@@ -38,6 +39,7 @@ pub struct NamedPipeTransport {
     handle: Option<OwnedHandle>,
     is_server: bool,
     is_connected: bool,
+    local_control: LocalControlTransportState,
 }
 
 impl NamedPipeTransport {
@@ -52,6 +54,7 @@ impl NamedPipeTransport {
             handle: None,
             is_server: false,
             is_connected: false,
+            local_control: LocalControlTransportState::client(),
         })
     }
 
@@ -85,6 +88,7 @@ impl NamedPipeTransport {
             handle: Some(OwnedHandle::new(raw_handle)),
             is_server: true,
             is_connected: false,
+            local_control: LocalControlTransportState::server(),
         })
     }
 
@@ -127,6 +131,7 @@ impl crate::Transport for NamedPipeTransport {
                 Ok(handle) => {
                     self.handle = Some(OwnedHandle::new(handle));
                     self.is_connected = true;
+                    self.local_control.reset(false);
                     let mode = PIPE_READMODE_BYTE;
                     // SAFETY: the handle is connected and valid for named-pipe state.
                     unsafe { SetNamedPipeHandleState(handle, Some(&raw const mode), None, None) }
@@ -165,10 +170,12 @@ impl crate::Transport for NamedPipeTransport {
         match unsafe { ConnectNamedPipe(handle, Some(&raw mut overlapped)) } {
             Ok(()) => {
                 self.is_connected = true;
+                self.local_control.reset(true);
                 Ok(())
             }
             Err(failure) if win32_code(&failure) == ERROR_PIPE_CONNECTED.0 => {
                 self.is_connected = true;
+                self.local_control.reset(true);
                 Ok(())
             }
             Err(failure) if win32_code(&failure) == ERROR_IO_PENDING.0 => {
@@ -180,6 +187,7 @@ impl crate::Transport for NamedPipeTransport {
                     "named-pipe-accept",
                 )?;
                 self.is_connected = true;
+                self.local_control.reset(true);
                 Ok(())
             }
             Err(failure) => Err(transport_failure("ConnectNamedPipe", &failure)),
@@ -187,10 +195,13 @@ impl crate::Transport for NamedPipeTransport {
     }
 
     fn send(&mut self, message: &WireMessage, timeout: Duration) -> IpcResult<()> {
+        self.local_control.check_outbound(message)?;
         let envelope = message.to_json()?;
         let frame = encode_frame(&envelope)?;
         let handle = self.raw_handle()?;
-        write_all(handle, &frame, timeout, "named-pipe-send")
+        write_all(handle, &frame, timeout, "named-pipe-send")?;
+        self.local_control.commit_outbound(message);
+        Ok(())
     }
 
     fn recv(&mut self, timeout: Duration) -> IpcResult<WireMessage> {
@@ -211,7 +222,19 @@ impl crate::Transport for NamedPipeTransport {
         let mut frame = prefix_bytes.to_vec();
         frame.extend_from_slice(&remaining);
         let envelope = decode_frame(&frame)?;
-        WireMessage::from_json(&envelope)
+        let message = WireMessage::from_json(&envelope)?;
+        self.local_control.check_inbound(&message)?;
+        self.local_control.commit_inbound(&message);
+        Ok(message)
+    }
+
+    fn record_authenticated_handshake(
+        &mut self,
+        client_capabilities: &[assistant_protocol::Capability],
+        server_capabilities: &[assistant_protocol::Capability],
+    ) -> IpcResult<()> {
+        self.local_control
+            .complete_authenticated_handshake(client_capabilities, server_capabilities)
     }
 
     fn close(&mut self) -> IpcResult<()> {
@@ -227,6 +250,7 @@ impl crate::Transport for NamedPipeTransport {
             handle.close()?;
         }
         self.is_connected = false;
+        self.local_control.reset(self.is_server);
         Ok(())
     }
 

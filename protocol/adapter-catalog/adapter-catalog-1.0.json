@@ -14,6 +14,7 @@
     "element.set_value",
     "input.keyboard",
     "input.mouse",
+    "local_control.excel_save_helper_v1",
     "target.fingerprint",
     "target.list",
     "target.resolve",

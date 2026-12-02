@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use assistant_protocol::Capability;
+
 use crate::{IpcResult, WireMessage};
 
 #[cfg(not(windows))]
@@ -32,6 +34,24 @@ pub trait Transport {
     /// # Errors
     /// Returns timeout, disconnected, serialization, or protocol errors.
     fn recv(&mut self, timeout: Duration) -> IpcResult<WireMessage>;
+
+    /// Record a fully validated authenticated hello exchange.
+    ///
+    /// Implementations that do not provide local-control may keep the no-op
+    /// default. The production `NamedPipe` transport uses this explicit callback
+    /// so raw hello messages cannot enable local-control before token, version,
+    /// and session validation succeeds.
+    ///
+    /// # Errors
+    /// Returns an error when this transport connection has already completed a
+    /// handshake or cannot record the negotiated capability state.
+    fn record_authenticated_handshake(
+        &mut self,
+        _client_capabilities: &[Capability],
+        _server_capabilities: &[Capability],
+    ) -> IpcResult<()> {
+        Ok(())
+    }
 
     /// Close the connection and release its OS resources.
     ///

@@ -43,6 +43,7 @@ mod error;
 mod frame;
 mod handshake;
 mod heartbeat;
+mod local_control;
 mod transport;
 mod ui_wire;
 
@@ -64,5 +65,11 @@ pub use handshake::{
     constant_time_eq, generate_session_id, server_handshake, validate_authentication_token,
 };
 pub use heartbeat::HeartbeatMonitor;
+pub use local_control::{
+    LOCAL_CONTROL_EXCEL_SAVE_HELPER_V1, LocalControlChannel, LocalControlPayload,
+    LocalControlRequest, LocalControlRequestId, LocalControlResponse,
+    MAX_LOCAL_CONTROL_PAYLOAD_BYTES, MAX_LOCAL_CONTROL_REQUEST_ID_BYTES,
+    local_control_excel_save_helper_capability, local_control_excel_save_helper_is_negotiated,
+};
 pub use transport::{NamedPipeTransport, Transport, peer_process_image_path};
 pub use ui_wire::{UiIpcEvent, UiIpcRequest, UiIpcResponse, UiIpcResult};

@@ -1,12 +1,18 @@
 # ADR-0115: Authenticated local-control payload channel
 
-状态：**Proposed**（2026-12-02；TASK-429）
+状态：**Accepted**（2026-12-02 人类明确批准；TASK-429 / TASK-430）
 日期：2026-12-02
 Clarifies：ADR-0057、ADR-0113
 Supersedes：—
 Superseded by：—
-关联：TASK-423、TASK-424、TASK-425、TASK-427、TASK-428、TASK-429
-落点：`docs/spec/ipc-protocol.md`（接受后更新）
+关联：TASK-423、TASK-424、TASK-425、TASK-427、TASK-428、TASK-429、TASK-430
+落点：`docs/spec/ipc-protocol.md`
+
+> 接受时机械修正：capability catalog 的 ID 契约只允许两段式
+> `<layer>.<capability>`，因此本 ADR 的
+> `local_control.excel_save_helper.v1` 统一写为
+> `local_control.excel_save_helper_v1`；版本仍由 capability descriptor 的
+> `1.0.0` 表达，协议语义不变。
 
 ## 背景
 
@@ -30,7 +36,7 @@ magic/长度/CRC32、一次性 token 与对端镜像白名单均可复用，但 
 - 继续使用一次性 token、对端进程镜像白名单、magic/长度/CRC32 framing 与超时；
 - local-control 消息只能出现在成功 `ServerHello` 之后；
 - 双方必须通过既有 `ClientHello.capabilities` / `ServerHello.capabilities` 协商
-  capability `local_control.excel_save_helper.v1`；
+  capability `local_control.excel_save_helper_v1`；
 - capability 缺失、只在一侧出现或不匹配时，握手本身仍可成功供旧消息使用，
   但任一方不得发送/接受 local-control 消息；
 - 不提升 `IPC_PROTOCOL_VERSION` 来隐式广播新 wire variant；能力是否可用由显式
@@ -114,7 +120,7 @@ carrier 与 payload 必须逐字相等并加入漂移负向测试。
 本 ADR 只有转为 Accepted 后才允许实现：
 
 1. 更新 `docs/spec/ipc-protocol.md` 与 capability catalog，冻结
-   `local_control.excel_save_helper.v1`、wire messages、方向与负向判据；
+   `local_control.excel_save_helper_v1`、wire messages、方向与负向判据；
 2. 为 `assistant-ipc` 增加 round-trip、未知/缺失字段、缺失 capability、
    未知 channel、错误方向、超界 request id、坏 UTF-8、无握手先发与
    request-id mismatch 测试；
@@ -139,7 +145,7 @@ carrier 与 payload 必须逐字相等并加入漂移负向测试。
 ## 影响
 
 - `assistant-ipc` 将加法式增加两个 wire message 变体与封闭 channel；
-- capability catalog 将加法式增加 `local_control.excel_save_helper.v1`；
+- capability catalog 将加法式增加 `local_control.excel_save_helper_v1`；
 - `RequestMessage` / `ResponseMessage` / UI 信封保持原语义；
 - Excel helper 业务 schema 保持独立，不进入 protocol crate；
 - 不新增第三方依赖，不新增 ErrorCode，不开放 production Excel Tool。
