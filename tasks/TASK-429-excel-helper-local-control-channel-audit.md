@@ -94,9 +94,11 @@ git diff --check
 - 新增 `docs/audits/excel-save-helper-local-control-channel-2026-12-02.md`：
   对 `NamedPipeTransport`、`WireMessage`、`RequestMessage`、UI 信封和 helper
   现有 test-only control schema 做源码级兼容矩阵。
-- 新增 ADR-0115 Proposed：冻结认证后的封闭 `LocalControlRequest` /
-  `LocalControlResponse`、首个唯一 channel `excel_save_helper_v1`、
-  correlation/UTF-8 JSON object/256 KiB 边界、方向规则与实现门禁。
+- 新增 ADR-0115 Proposed：冻结认证后经
+  `local_control.excel_save_helper.v1` capability 协商启用的封闭
+  `LocalControlRequest` / `LocalControlResponse`、首个唯一 channel
+  `excel_save_helper_v1`、唯一 request-id/UTF-8 JSON object/256 KiB 边界、
+  顶层 exact fields、方向规则与实现门禁。
 - 回填 ADR 登记表、`docs/memory/decisions.md` 与 `MEMORY.md` 派生规模。
 - 同步 Stage 2、PLAN、README 与 LEDGER Review 行。
 - 未修改 `crates/**`、protocol schema、ErrorCode、依赖、ToolBus、`tools.json`、
@@ -147,7 +149,20 @@ git diff --check
 
 - 核对 helper 私有控制 JSON 是否确实不能安全复用 `RequestMessage` /
   `ToolEnvelope` 或 UI 信封。
-- 核对 ADR-0115 的 channel 是否封闭、payload 上限是否落在 carrier，而 Excel
+- 核对 ADR-0115 的 capability 协商、channel 是否封闭、request-id 是否唯一，
+  以及 payload 上限是否落在 carrier，而 Excel
   identity/phase/schema 是否仍由 helper 业务层持有。
-- 核对 ADR Accepted 前的实现门禁、方向规则、correlation mismatch 与负向测试清单
+- 核对 ADR Accepted 前的实现门禁、方向规则、request-id mismatch 与负向测试清单
   是否足以阻止通用 JSON 隧道。
+
+### 10. 独立审查修复
+
+- P2：新增 wire variant 若只依赖同一协议版本，旧 Peer 会在首条控制消息才失败。
+  ADR 现在要求通过既有 hello capabilities 协商
+  `local_control.excel_save_helper.v1`；缺失/单边/不匹配时不得发送或接受
+  local-control，且不提升 `IPC_PROTOCOL_VERSION` 来隐式广播新变体。
+- P2：carrier `correlation_id` 与 helper `request_id` 关系不清。ADR 现改为唯一
+  `request_id`：最多 64 bytes、ASCII 字母数字及 `-_`；helper payload 不得再带
+  第二个 request id，journal 直接从 carrier 绑定。
+- P3：补齐顶层 `deny_unknown_fields` 等价语义及对应负向测试清单。
+- P3：修正 NamedPipe 实例上限/remote-client 拒绝的审计证据行号。

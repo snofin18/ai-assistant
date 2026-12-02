@@ -19,7 +19,7 @@ Proposed** 增加封闭的本地控制请求/响应消息，接受后才可实�
 
 | 事实 | 证据 | 影响 |
 |---|---|---|
-| NamedPipe 是双向、单实例、拒绝远程客户端的本地传输 | `windows_transport.rs:43-66` | 可继续作为 helper transport |
+| NamedPipe 是双向、单实例、拒绝远程客户端的本地传输 | `windows_transport.rs:68-79`（实例上限与 `PIPE_REJECT_REMOTE_CLIENTS`） | 可继续作为 helper transport |
 | `Transport::send/recv` 只接受/返回 `WireMessage` | `transport.rs:11-35` | 不能直接发送 helper 的私有 JSON envelope |
 | `WireMessage` 是封闭枚举，当前只有 Hello/Heartbeat/Request/Response/Audit/UI 三类消息 | `handshake.rs:129-151` | 没有 helper local-control 变体 |
 | `RequestMessage` 强绑定 `tool_invoke: ToolEnvelope` | `handshake.rs:72-98` | 用于 helper 控制会把工具语义带入进程控制 |
@@ -72,9 +72,10 @@ AGENTS §7 和 ADR-0113 D3。
 提交 `ADR-0115 Proposed: Authenticated local-control payload channel`：
 
 - 在现有认证握手后增加封闭的 `LocalControlRequest` / `LocalControlResponse`；
+- 使用既有 hello capabilities 协商 `local_control.excel_save_helper.v1`；
 - channel 使用 closed enum，首个唯一值 `excel_save_helper_v1`；
-- carrier 只校验 correlation、channel、UTF-8、16 MiB frame 内的 256 KiB payload
-  上限与消息方向；
+- carrier 只校验 request id、channel、UTF-8、16 MiB frame 内的 256 KiB payload
+  上限、顶层 exact fields 与消息方向；
 - helper 业务层继续校验自己的 exact control schema、task/session/helper identity、
   TTL 与 phase；
 - 不改变 `RequestMessage` / `ResponseMessage` / UI 信封，不新增通用 raw transport；
