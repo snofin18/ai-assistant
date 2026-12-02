@@ -9,6 +9,7 @@ use assistant_protocol::CapabilityStability;
 use serde_json::json;
 
 use super::*;
+use crate::WireMessage;
 
 fn capability() -> Capability {
     let result = local_control_excel_save_helper_capability();
@@ -38,6 +39,7 @@ fn response(request_id: &str) -> LocalControlResponse {
     LocalControlResponse::new(LocalControlChannel::ExcelSaveHelperV1, request_id, payload)
 }
 
+#[cfg(windows)]
 fn established_client_state() -> LocalControlTransportState {
     let capability = capability();
     let mut state = LocalControlTransportState::client();
@@ -50,6 +52,7 @@ fn established_client_state() -> LocalControlTransportState {
     state
 }
 
+#[cfg(windows)]
 fn established_server_state() -> LocalControlTransportState {
     let capability = capability();
     let mut state = LocalControlTransportState::server();
@@ -219,6 +222,7 @@ fn test_local_control_capability_negotiation_fails_closed() {
 }
 
 #[test]
+#[cfg(windows)]
 fn test_local_control_transport_requires_handshake_and_capability() {
     let request = WireMessage::LocalControlRequest(request("req_1"));
     let client = LocalControlTransportState::client();
@@ -248,6 +252,7 @@ fn test_local_control_transport_requires_handshake_and_capability() {
 }
 
 #[test]
+#[cfg(windows)]
 fn test_local_control_transport_enforces_direction() {
     let client = established_client_state();
     let server = established_server_state();
@@ -273,6 +278,7 @@ fn test_local_control_transport_enforces_direction() {
 }
 
 #[test]
+#[cfg(windows)]
 fn test_local_control_transport_requires_matching_pending_request() {
     let mut client = established_client_state();
     let request = WireMessage::LocalControlRequest(request("req_1"));
@@ -295,6 +301,7 @@ fn test_local_control_transport_requires_matching_pending_request() {
 }
 
 #[test]
+#[cfg(windows)]
 fn test_local_control_transport_rejects_duplicate_pending_request_id() {
     let mut client = established_client_state();
     let request = WireMessage::LocalControlRequest(request("req_1"));
@@ -306,6 +313,7 @@ fn test_local_control_transport_rejects_duplicate_pending_request_id() {
 }
 
 #[test]
+#[cfg(windows)]
 fn test_local_control_transport_bounds_pending_request_ids() {
     let mut client = established_client_state();
     for index in 0..MAX_PENDING_LOCAL_CONTROL_REQUESTS {
@@ -321,6 +329,7 @@ fn test_local_control_transport_bounds_pending_request_ids() {
 }
 
 #[test]
+#[cfg(windows)]
 fn test_local_control_transport_rejects_repeated_handshake_marker() {
     let capability = capability();
     let mut state = LocalControlTransportState::client();

@@ -9,15 +9,19 @@
 //! name, command, raw bytes, or arbitrary channel and can therefore carry only the
 //! current closed `excel_save_helper_v1` service.
 
-use std::collections::BTreeSet;
 use std::fmt;
+
+#[cfg(windows)]
+use std::collections::BTreeSet;
 
 use assistant_protocol::{Capability, CapabilityStability};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{IpcError, IpcResult, WireMessage};
+#[cfg(windows)]
+use crate::WireMessage;
+use crate::{IpcError, IpcResult};
 
 /// Capability ID negotiated before any local-control message is accepted.
 pub const LOCAL_CONTROL_EXCEL_SAVE_HELPER_V1: &str = "local_control.excel_save_helper_v1";
@@ -29,6 +33,7 @@ pub const MAX_LOCAL_CONTROL_REQUEST_ID_BYTES: usize = 64;
 pub const MAX_LOCAL_CONTROL_PAYLOAD_BYTES: usize = 256 * 1024;
 
 const LOCAL_CONTROL_CAPABILITY_VERSION: &str = "1.0.0";
+#[cfg(windows)]
 const MAX_PENDING_LOCAL_CONTROL_REQUESTS: usize = 16;
 
 /// Closed local-control service channel.
@@ -285,6 +290,7 @@ fn capability_offer(capabilities: &[Capability]) -> CapabilityOffer {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(windows)]
 /// Connection role used by the local-control direction gate.
 pub enum LocalControlTransportRole {
     /// Client sends requests and receives responses.
@@ -298,6 +304,7 @@ pub enum LocalControlTransportRole {
 /// The tracker stores only capability offers and at most 16 outstanding request
 /// IDs. It never stores the payload, tool envelope, UI envelope, or OS handle.
 #[derive(Debug)]
+#[cfg(windows)]
 pub struct LocalControlTransportState {
     role: LocalControlTransportRole,
     client_hello_seen: bool,
@@ -307,6 +314,7 @@ pub struct LocalControlTransportState {
     pending_requests: BTreeSet<String>,
 }
 
+#[cfg(windows)]
 impl LocalControlTransportState {
     pub(crate) const fn client() -> Self {
         Self {

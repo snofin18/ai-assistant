@@ -157,6 +157,8 @@ git diff --check
 - `cargo fmt --all --check`：PASSED。
 - `cargo clippy --all-targets -- -D warnings`：exit 0；仅既存
   `clippy::assert_is_empty` unknown-lint warning。
+- `cargo clippy --target x86_64-unknown-linux-gnu -p assistant-ipc --all-targets --
+  -D warnings` 与 `--target aarch64-apple-darwin`：PASSED。
 - `cargo llvm-cov --workspace --fail-under-lines 75`：PASSED；line coverage
   `78.33%`。
 - `cargo run -p xtask -- verify-schemas`：PASSED，7 schema，0 error。
@@ -200,6 +202,9 @@ git diff --check
   400 行单卡预算；原因是 ADR-0115 要求 production carrier 与完整负向矩阵同批
   冻结，拆开会留下未证明的 local-control 安全边界。保持一张卡交付以避免半开的
   协议面。
+- PR #954 首轮 Ubuntu/macOS CI 在 clippy 阶段命中 non-Windows `dead_code`：
+  NamedPipe tracker 只在 Windows 构造。已把 tracker/角色/上限及对应白盒测试
+  `cfg(windows)` 化，并在本机 Linux/macOS target clippy 复验通过。
 - shell 选择偏差：严格 rollout audit（`-LastTurns 1 -AllowGrowth`）记录当前
   implementation turn `bash=14`、`cmd=0`、`missing=0`；其中 12 条为读文件/
   门禁/行数检查或 `LEDGER` guard acquisition，2 条为两次 `adr-index`。最终
@@ -221,6 +226,7 @@ git diff --check
 ### 8. 外部证据
 
 - implementation PR / checks / merge / post-merge main CI：待回填。
+- implementation PR：[#954](https://github.com/snofin18/ai-assistant/pull/954)
 - evidence PR：待 implementation PR 合并并 main CI 成功后创建。
 
 ### 9. 给审阅者的关注点
