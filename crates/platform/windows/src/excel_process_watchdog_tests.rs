@@ -297,15 +297,11 @@ impl ControlledChildTree {
         use std::os::windows::process::CommandExt;
         use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-        let mut command = std::process::Command::new("powershell.exe");
-        command.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            "$child=Start-Process -FilePath 'ping.exe' -ArgumentList '-n','30','127.0.0.1' -PassThru -WindowStyle Hidden; Start-Sleep -Seconds 30",
-        ]);
+        // cmd.exe remains alive while ping.exe runs as its direct child. This
+        // avoids the launch race in PowerShell Start-Process without changing
+        // the process-tree semantics under test.
+        let mut command = std::process::Command::new("cmd.exe");
+        command.args(["/D", "/Q", "/C", "ping.exe -n 60 127.0.0.1 >nul"]);
         command.stdout(std::process::Stdio::null());
         command.stderr(std::process::Stdio::null());
         command.creation_flags(CREATE_NO_WINDOW.0);
