@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui_wire::{UiIpcEvent, UiIpcRequest, UiIpcResponse};
 
-use crate::{IpcError, IpcResult, Transport};
+use crate::{IpcError, IpcResult, LocalControlRequest, LocalControlResponse, Transport};
 
 /// Current wire protocol version.
 pub const IPC_PROTOCOL_VERSION: u32 = 1;
@@ -148,6 +148,10 @@ pub enum WireMessage {
     UiResponse(UiIpcResponse),
     /// UI event push (ADR-0057 D5).
     UiEvent(UiIpcEvent),
+    /// Authenticated client-to-server helper local-control request (ADR-0115).
+    LocalControlRequest(LocalControlRequest),
+    /// Authenticated server-to-client helper local-control response (ADR-0115).
+    LocalControlResponse(LocalControlResponse),
 }
 
 impl WireMessage {
@@ -184,6 +188,8 @@ impl WireMessage {
             Self::UiRequest(_) => "UiRequest",
             Self::UiResponse(_) => "UiResponse",
             Self::UiEvent(_) => "UiEvent",
+            Self::LocalControlRequest(_) => "LocalControlRequest",
+            Self::LocalControlResponse(_) => "LocalControlResponse",
         }
     }
 }
@@ -333,6 +339,7 @@ pub fn client_handshake<T: Transport>(
     timeout: Duration,
 ) -> IpcResult<ServerHello> {
     validate_authentication_token(authentication_token)?;
+    let client_capabilities = capabilities.clone();
     let hello = WireMessage::ClientHello(AuthenticatedClientHello {
         hello: ClientHello {
             version: IPC_PROTOCOL_VERSION,
@@ -350,6 +357,7 @@ pub fn client_handshake<T: Transport>(
     };
     validate_protocol_version(server_hello.version)?;
     SessionId::parse(server_hello.session_id.clone())?;
+    transport.record_authenticated_handshake(&client_capabilities, &server_hello.capabilities)?;
     Ok(server_hello)
 }
 
@@ -387,6 +395,10 @@ pub fn server_handshake<T: Transport>(
         session_id: session_id.to_string(),
     };
     transport.send(&WireMessage::ServerHello(server_hello.clone()), timeout)?;
+    transport.record_authenticated_handshake(
+        &authenticated.hello.capabilities,
+        &server_hello.capabilities,
+    )?;
     Ok(HandshakeResult {
         client_hello: authenticated.hello,
         server_hello,

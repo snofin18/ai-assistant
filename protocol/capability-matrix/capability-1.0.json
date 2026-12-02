@@ -39,6 +39,7 @@
     { "id": "input.mouse",        "description": "Synthesize mouse input (Win32 SendInput).",                                     "stability": "experimental", "version": "0.3.0" },
     { "id": "window.close",       "description": "Close a target window safely (UIA WindowPattern.Close or PostMessage WM_CLOSE).","stability": "stable",       "version": "1.0.0" },
     { "id": "capability.check",   "description": "Check whether a capability is supported on a target adapter.",                    "stability": "stable",       "version": "1.0.0" },
+    { "id": "local_control.excel_save_helper_v1", "description": "Authenticated Excel save-helper local-control channel.", "stability": "experimental", "version": "1.0.0" },
     { "id": "com.workbook_open",  "description": "Open a caller-declared Excel workbook in a dedicated owned COM process with bounded cleanup.", "stability": "experimental", "version": "0.1.0" },
     { "id": "com.workbook_read",  "description": "Read Excel workbook and worksheet identity, named ranges, dimensions, and calculation metadata.", "stability": "experimental", "version": "0.1.0" },
     { "id": "com.range_read",     "description": "Read an explicitly scoped Excel Range through value2, formula, or text semantics.", "stability": "experimental", "version": "0.1.0" },
