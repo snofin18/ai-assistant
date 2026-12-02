@@ -354,3 +354,7 @@
 ## 2026-12-01 追加（ADR-0114，Accepted）
 
 - [2026-12-01][DECISION][src:ADR-0114，人类要求按优化项裁决 `DRIFT-426-1`；TASK-427] **Excel save-helper journal 采用单一 phase-specific identity schema**：control 与 recovery 共用一份 journal family，`request_id` 与 `workbook_path` 全 phase 必填；`excel_identity` 在 `starting/open` 可为 `null`，在 `writing/saved/closing/terminal` 必须是完整 PID + creation FILETIME + executable path object。`null` 只表示 Excel 尚未完成验证，不代表没有 owned Excel；恢复时 null identity 永不触发 Excel kill，helper 仍匹配则等待，否则 incident。单 session 8 文件上限、create-new/fsync、封闭 exact fields、deadline 与 production gate 均不变。
+
+## 2026-12-02 追加（ADR-0115，Proposed）
+
+- [2026-12-02][DECISION][src:ADR-0115 Proposed；TASK-429] **Excel save-helper 需要一个不复用 Tool/UI 语义的封闭 local-control wire carrier，但当前仅提案、尚未获准实现**：TASK-429 审计确认 NamedPipe、认证 handshake、magic/长度/CRC32 可复用，而 `WireMessage` 没有 helper 私有控制载荷变体，`RequestMessage` 强绑定 `ToolEnvelope`，UI 信封属于另一语义。ADR-0115 Proposed 冻结后续方案：认证后新增封闭 `LocalControlRequest` / `LocalControlResponse`，channel enum 首个唯一值为 `excel_save_helper_v1`，IPC 只校验 channel/correlation/UTF-8 JSON object/256 KiB 上限，Excel 业务 schema 继续由 helper 持有；不得复用 ToolEnvelope/UI 信封、新增任意 raw transport 或通用 JSON 隧道。ADR 接受前不得修改 `crates/ipc`、实现 control loop 或开放 production Excel surface。
