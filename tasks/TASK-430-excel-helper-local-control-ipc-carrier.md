@@ -1,6 +1,6 @@
 # TASK-430 Excel helper local-control IPC carrier
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper IPC carrier
 
 ---
@@ -191,7 +191,7 @@ git diff --check
 - [x] request/response `request_id` 关联在发送/接收边界强制校验。
 - [x] exact fields、request id 与 payload 上限均有正负测试。
 - [x] 未新增 raw transport、通用 dispatcher、依赖、ErrorCode 或 production surface。
-- [ ] PR/CI/merge/main CI 证据待本卡 evidence 阶段完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -225,9 +225,11 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / checks / merge / post-merge main CI：待回填。
 - implementation PR：[#954](https://github.com/snofin18/ai-assistant/pull/954)
-- evidence PR：待 implementation PR 合并并 main CI 成功后创建。
+- PR checks：11/11 success（0 failed / 0 pending）
+- merge：`c76ef8293d9f40b69d6d8bdd8dea17a42049740d`
+- post-merge main CI：`46837405492` success
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
