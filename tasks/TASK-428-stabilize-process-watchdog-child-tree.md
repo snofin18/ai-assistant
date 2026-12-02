@@ -127,10 +127,11 @@ git diff --check
 ### 5. 偏差
 
 - 无产品、范围或断言偏差。
-- 执行记录：主 rollout 共 11 条 shell 选择偏差误用了 `shell: "bash"`，其中
-  10 条为只读检查，1 条为已成功执行的 `guard acquire`；均未修改 tracked files。
+- 执行记录：主 rollout 共 12 条 shell 选择偏差误用了 `shell: "bash"`，其中
+  10 条为只读检查，1 条为已成功执行的 `guard acquire`，1 条为已成功执行的
+  evidence commit/push；没有意外 tracked-file 改动。
   独立 review agent 共 9 条同类偏差（首次 review 1 条，evidence review 8 条）。
-  最终审计精确记录为 primary `bash=11 cmd=0 missing=0`、review-agent
+  最终审计精确记录为 primary `bash=12 cmd=0 missing=0`、review-agent
   `bash=9 cmd=0 missing=0`。
 - 流程偏差：evidence 阶段的一次 LEDGER 计数修正发生在首次 guard release 之后；
   发现后立即重新取得 LEDGER guard 完成最终修正，未覆盖他人内容。后续提交前
