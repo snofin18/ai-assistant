@@ -69,6 +69,7 @@ pub struct HelperLaunchRequest {
     pub pipe_name: String,
     pub token_environment_variable: String,
     pub host_image: PathBuf,
+    pub journal_root: PathBuf,
     pub timeout: Duration,
 }
 
@@ -83,6 +84,7 @@ impl HelperLaunchRequest {
         pipe_name: String,
         token_environment_variable: String,
         host_image: PathBuf,
+        journal_root: PathBuf,
         timeout: Duration,
     ) -> PlatformResult<Self> {
         let request = Self {
@@ -90,6 +92,7 @@ impl HelperLaunchRequest {
             pipe_name,
             token_environment_variable,
             host_image,
+            journal_root,
             timeout,
         };
         request.validate()?;
@@ -99,6 +102,7 @@ impl HelperLaunchRequest {
     fn validate(&self) -> PlatformResult<()> {
         validate_executable_path(&self.helper_executable, "helper executable")?;
         validate_executable_path(&self.host_image, "Host image")?;
+        validate_executable_path(&self.journal_root, "journal root")?;
         validate_pipe_name(&self.pipe_name)?;
         validate_token_environment_variable(&self.token_environment_variable)?;
         let timeout_ms = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
@@ -118,6 +122,8 @@ impl HelperLaunchRequest {
             OsString::from(&self.token_environment_variable),
             OsString::from("--host-image"),
             self.host_image.as_os_str().to_owned(),
+            OsString::from("--journal-root"),
+            self.journal_root.as_os_str().to_owned(),
             OsString::from("--timeout-ms"),
             OsString::from(self.timeout.as_millis().to_string()),
         ]

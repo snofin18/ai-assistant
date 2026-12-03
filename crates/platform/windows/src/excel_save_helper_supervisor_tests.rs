@@ -13,6 +13,7 @@ fn launch_request() -> PlatformResult<HelperLaunchRequest> {
         "assistant-task425-pipe".to_owned(),
         "TASK425_HELPER_TOKEN".to_owned(),
         PathBuf::from(r"C:\Host\assistant-host.exe"),
+        PathBuf::from(r"C:\journal"),
         Duration::from_millis(5_000),
     )
 }
@@ -21,7 +22,7 @@ fn launch_request() -> PlatformResult<HelperLaunchRequest> {
 fn test_helper_launch_request_uses_fixed_arguments_and_bounds() -> PlatformResult<()> {
     let request = launch_request()?;
     let arguments = request.arguments();
-    assert_eq!(arguments.len(), 8);
+    assert_eq!(arguments.len(), 10);
     assert_eq!(
         arguments.first().and_then(|value| value.to_str()),
         Some("--pipe")
@@ -29,6 +30,14 @@ fn test_helper_launch_request_uses_fixed_arguments_and_bounds() -> PlatformResul
     assert_eq!(
         arguments.get(1).and_then(|value| value.to_str()),
         Some("assistant-task425-pipe")
+    );
+    assert_eq!(
+        arguments.get(6).and_then(|value| value.to_str()),
+        Some("--journal-root")
+    );
+    assert_eq!(
+        arguments.get(7).and_then(|value| value.to_str()),
+        Some(r"C:\journal")
     );
     assert_eq!(
         arguments.last().and_then(|value| value.to_str()),
@@ -41,6 +50,7 @@ fn test_helper_launch_request_uses_fixed_arguments_and_bounds() -> PlatformResul
             "bad/pipe".to_owned(),
             "TASK425_TOKEN".to_owned(),
             PathBuf::from(r"C:\Host\host.exe"),
+            PathBuf::from(r"C:\journal"),
             Duration::from_millis(5_000),
         )
         .is_err()
@@ -51,6 +61,7 @@ fn test_helper_launch_request_uses_fixed_arguments_and_bounds() -> PlatformResul
             "pipe".to_owned(),
             "bad-name".to_owned(),
             PathBuf::from(r"C:\Host\host.exe"),
+            PathBuf::from(r"C:\journal"),
             Duration::from_millis(5_000),
         )
         .is_err()
@@ -61,6 +72,7 @@ fn test_helper_launch_request_uses_fixed_arguments_and_bounds() -> PlatformResul
             "pipe".to_owned(),
             "TASK425_TOKEN".to_owned(),
             PathBuf::from(r"C:\Host\host.exe"),
+            PathBuf::from(r"C:\journal"),
             Duration::from_millis(99),
         )
         .is_err()

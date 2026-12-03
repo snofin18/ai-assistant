@@ -6,11 +6,16 @@
 
 #![cfg(windows)]
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use assistant_ipc::{NamedPipeTransport, Transport, client_handshake, generate_session_id};
+use assistant_ipc::{
+    IpcError, LocalControlRequest, LocalControlResponse, NamedPipeTransport, Transport,
+    WireMessage, client_handshake, generate_session_id, local_control_excel_save_helper_capability,
+};
 
 const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -65,7 +70,29 @@ struct ObservedIdentity {
     executable_path: String,
 }
 
-fn helper_session() -> (String, String, String) {
+struct TestJournalRoot {
+    path: PathBuf,
+}
+
+impl TestJournalRoot {
+    fn new(session: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("assistant-task434-binary-{session}"));
+        fs::create_dir_all(&path).unwrap_or_else(|_| std::process::abort());
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TestJournalRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn helper_session() -> (String, String, String, TestJournalRoot) {
     let session = generate_session_id();
     assert!(session.is_ok(), "helper binary test session: {session:?}");
     let Ok(session) = session else {
@@ -75,7 +102,8 @@ fn helper_session() -> (String, String, String) {
     (
         session_text.clone(),
         format!("assistant-task423-binary-{session_text}"),
-        session_text,
+        session_text.clone(),
+        TestJournalRoot::new(&session_text),
     )
 }
 
@@ -84,6 +112,7 @@ fn spawn_helper(
     token_environment: &str,
     token: &str,
     host_image: &str,
+    journal_root: &Path,
     timeout_ms: u64,
 ) -> ChildGuard {
     let child = Command::new(HELPER_BINARY)
@@ -93,6 +122,8 @@ fn spawn_helper(
         .arg(token_environment)
         .arg("--host-image")
         .arg(host_image)
+        .arg("--journal-root")
+        .arg(journal_root)
         .arg("--timeout-ms")
         .arg(timeout_ms.to_string())
         .env(token_environment, token)
@@ -132,6 +163,95 @@ fn capture_helper_identity(child: &ChildGuard) -> ObservedIdentity {
     }
 }
 
+fn control_request(
+    kind: &str,
+    request_id: &str,
+    identity: &ObservedIdentity,
+    pipe_name: &str,
+) -> Result<LocalControlRequest, IpcError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| IpcError::Serialization {
+            message: error.to_string(),
+        })?
+        .as_secs();
+    let operation_payload = if kind == "start_session" {
+        r#"{"operation":"start_session","workbook_path":"C:\\work\\book.xlsx"}"#.to_owned()
+    } else {
+        format!(r#"{{"operation":{}}}"#, json_string(kind))
+    };
+    let wire_json = format!(
+        r#"{{"LocalControlRequest":{{"channel":"excel_save_helper_v1","request_id":{},"payload":{{"schema_version":1,"message_kind":{},"request_id":{},"task_id":7,"session_id":9,"request_deadline_utc":{},"helper_identity":{{"process_id":{},"start_time_100ns":{},"executable_path":{},"pipe_nonce":{}}},"payload":{}}}}}}}"#,
+        json_string(request_id),
+        json_string(kind),
+        json_string(request_id),
+        now + 300,
+        identity.process_id,
+        identity.start_time_100ns,
+        json_string(&identity.executable_path),
+        json_string(pipe_name),
+        operation_payload
+    );
+    let message = WireMessage::from_json(wire_json.as_bytes())?;
+    let WireMessage::LocalControlRequest(request) = message else {
+        return Err(IpcError::UnexpectedMessage {
+            expected: "LocalControlRequest",
+            actual: message.kind(),
+        });
+    };
+    Ok(request)
+}
+
+fn json_string(value: &str) -> String {
+    let mut escaped = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            character => escaped.push(character),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+fn send_control(
+    transport: &mut NamedPipeTransport,
+    request: &LocalControlRequest,
+) -> Result<LocalControlResponse, IpcError> {
+    transport.send(
+        &WireMessage::LocalControlRequest(request.clone()),
+        HANDSHAKE_TIMEOUT,
+    )?;
+    let response = transport.recv(HANDSHAKE_TIMEOUT)?;
+    let WireMessage::LocalControlResponse(response) = response else {
+        return Err(IpcError::UnexpectedMessage {
+            expected: "LocalControlResponse",
+            actual: response.kind(),
+        });
+    };
+    response.validate_for_request(request)?;
+    Ok(response)
+}
+
+fn response_fields(response: &LocalControlResponse) -> (&str, bool) {
+    let Some(fields) = response.payload.as_value().as_object() else {
+        return ("", false);
+    };
+    (
+        fields
+            .get("operation")
+            .and_then(|value| value.as_str())
+            .unwrap_or(""),
+        fields
+            .get("control_closed")
+            .is_some_and(|value| value.as_bool() == Some(true)),
+    )
+}
+
 fn powershell_process_identity(process_id: u32) -> Result<Option<ObservedIdentity>, String> {
     let script = format!(
         "$p = Get-Process -Id {process_id} -ErrorAction Stop; \
@@ -167,9 +287,18 @@ fn connect_and_handshake(
     pipe_name: &str,
     token: &str,
 ) -> Result<assistant_ipc::ServerHello, assistant_ipc::IpcError> {
+    open_session(pipe_name, token).map(|(_transport, hello)| hello)
+}
+
+fn open_session(
+    pipe_name: &str,
+    token: &str,
+) -> Result<(NamedPipeTransport, assistant_ipc::ServerHello), assistant_ipc::IpcError> {
     let mut transport = NamedPipeTransport::client(pipe_name)?;
     transport.connect(HANDSHAKE_TIMEOUT)?;
-    client_handshake(&mut transport, token, Vec::new(), HANDSHAKE_TIMEOUT)
+    let capability = local_control_excel_save_helper_capability()?;
+    let hello = client_handshake(&mut transport, token, vec![capability], HANDSHAKE_TIMEOUT)?;
+    Ok((transport, hello))
 }
 
 fn same_image_path(expected: &str, actual: &str) -> bool {
@@ -184,8 +313,8 @@ fn normalize_image_path(path: &str) -> String {
 }
 
 #[test]
-fn test_excel_save_helper_binary_completes_authenticated_handshake() {
-    let (_session, pipe_name, token) = helper_session();
+fn test_excel_save_helper_binary_completes_control_only_shutdown() {
+    let (_session, pipe_name, token, journal_root) = helper_session();
     let Ok(host_image) = std::env::current_exe() else {
         std::process::abort();
     };
@@ -194,6 +323,7 @@ fn test_excel_save_helper_binary_completes_authenticated_handshake() {
         "TASK423_BINARY_TOKEN",
         &token,
         host_image.to_string_lossy().as_ref(),
+        journal_root.path(),
         5_000,
     );
     let identity = capture_helper_identity(&child);
@@ -201,16 +331,65 @@ fn test_excel_save_helper_binary_completes_authenticated_handshake() {
     assert!(identity.start_time_100ns > 0);
     assert!(same_image_path(&identity.executable_path, HELPER_BINARY));
 
-    let handshake = connect_and_handshake(&pipe_name, &token);
-    assert!(handshake.is_ok(), "helper binary handshake: {handshake:?}");
+    let session = open_session(&pipe_name, &token);
+    assert!(session.is_ok(), "helper binary handshake failed");
+    let Ok((mut transport, _hello)) = session else {
+        std::process::abort();
+    };
+
+    for (kind, request_id) in [
+        ("start_session", "start"),
+        ("heartbeat", "heartbeat"),
+        ("shutdown", "shutdown"),
+    ] {
+        let request = control_request(kind, request_id, &identity, &pipe_name);
+        assert!(request.is_ok(), "control request {kind}: {request:?}");
+        let Ok(request) = request else {
+            std::process::abort();
+        };
+        let response = send_control(&mut transport, &request);
+        assert!(response.is_ok(), "control response {kind}: {response:?}");
+        let Ok(response) = response else {
+            std::process::abort();
+        };
+        let (operation, closed) = response_fields(&response);
+        assert_eq!(
+            operation,
+            if kind == "shutdown" {
+                "control_closed"
+            } else {
+                "accepted"
+            }
+        );
+        assert_eq!(closed, kind == "shutdown");
+    }
 
     let status = child.finish();
     assert!(status.success(), "helper binary status: {status}");
+    let journals = fs::read_dir(journal_root.path()).map(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
+    });
+    assert!(journals.is_ok(), "journal root: {journals:?}");
+    let Ok(journals) = journals else {
+        std::process::abort();
+    };
+    assert_eq!(journals.len(), 2, "journal files: {journals:?}");
+    let journal_text = journals
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(journal_text.contains("\"phase\":\"starting\""));
+    assert!(journal_text.contains("\"phase\":\"open\""));
+    assert!(!journal_text.contains("\"phase\":\"terminal\""));
 }
 
 #[test]
 fn test_excel_save_helper_binary_rejects_wrong_host_with_exit_four() {
-    let (_session, pipe_name, token) = helper_session();
+    let (_session, pipe_name, token, journal_root) = helper_session();
     let Ok(host_image) = std::env::current_exe() else {
         std::process::abort();
     };
@@ -220,6 +399,7 @@ fn test_excel_save_helper_binary_rejects_wrong_host_with_exit_four() {
         "TASK423_BINARY_TOKEN",
         &token,
         &wrong_host,
+        journal_root.path(),
         5_000,
     );
     let _identity = capture_helper_identity(&child);
@@ -235,7 +415,7 @@ fn test_excel_save_helper_binary_rejects_wrong_host_with_exit_four() {
 
 #[test]
 fn test_excel_save_helper_binary_rejects_wrong_token_with_exit_five() {
-    let (_session, pipe_name, token) = helper_session();
+    let (_session, pipe_name, token, journal_root) = helper_session();
     let Ok(host_image) = std::env::current_exe() else {
         std::process::abort();
     };
@@ -244,6 +424,7 @@ fn test_excel_save_helper_binary_rejects_wrong_token_with_exit_five() {
         "TASK423_BINARY_TOKEN",
         &token,
         host_image.to_string_lossy().as_ref(),
+        journal_root.path(),
         5_000,
     );
     let _identity = capture_helper_identity(&child);
@@ -260,7 +441,7 @@ fn test_excel_save_helper_binary_rejects_wrong_token_with_exit_five() {
 
 #[test]
 fn test_excel_save_helper_binary_accept_timeout_is_exit_five() {
-    let (_session, pipe_name, token) = helper_session();
+    let (_session, pipe_name, token, journal_root) = helper_session();
     let Ok(host_image) = std::env::current_exe() else {
         std::process::abort();
     };
@@ -269,6 +450,7 @@ fn test_excel_save_helper_binary_accept_timeout_is_exit_five() {
         "TASK423_BINARY_TOKEN",
         &token,
         host_image.to_string_lossy().as_ref(),
+        journal_root.path(),
         100,
     );
     let status = child.finish();
@@ -302,6 +484,8 @@ fn test_excel_save_helper_binary_reports_missing_token_environment() {
         .arg("TASK423_BINARY_MISSING_TOKEN")
         .arg("--host-image")
         .arg(current_executable)
+        .arg("--journal-root")
+        .arg(std::env::temp_dir())
         .arg("--timeout-ms")
         .arg("5000")
         .output();
