@@ -1,6 +1,6 @@
 # ADR-0116: Excel helper control-only clean shutdown
 
-状态：**Proposed**（2026-12-03；TASK-431）
+状态：**Accepted**（2026-12-03；人类批准；TASK-433）
 日期：2026-12-03
 Clarifies：ADR-0113、ADR-0114、ADR-0115
 Supersedes：—

@@ -3,7 +3,8 @@
 //! Responsibilities:
 //! - parse and encode the closed ADR-0113 control-message JSON shape;
 //! - bind `start_session` to a trusted helper process identity;
-//! - publish each accepted lifecycle phase with create-new file semantics.
+//! - publish each accepted lifecycle phase with create-new file semantics;
+//! - allow a bounded control-only clean shutdown before Excel is owned.
 //!
 //! Boundaries:
 //! - no process launch, `NamedPipe` control loop, Excel, COM, save, or rollback;
@@ -13,7 +14,8 @@
 //! Invariants:
 //! 1. message fields are exact and bounded before state changes;
 //! 2. a phase journal is durable before the in-memory phase advances;
-//! 3. one session can retain at most eight phase journal files.
+//! 3. one session can retain at most eight phase journal files;
+//! 4. a control-only shutdown never publishes `terminal` or deletes early journal.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
@@ -330,6 +332,8 @@ struct ControlSession {
     trusted_helper_identity: HelperIdentity,
     bound_session: Option<BoundSession>,
     excel_identity: Option<ExcelIdentity>,
+    open_writable_attempted: bool,
+    control_closed: bool,
     accepted_request_ids: VecDeque<String>,
     journal: PhaseJournalStore,
 }
@@ -345,12 +349,19 @@ impl ControlSession {
             trusted_helper_identity,
             bound_session: None,
             excel_identity: None,
+            open_writable_attempted: false,
+            control_closed: false,
             accepted_request_ids: VecDeque::new(),
             journal,
         })
     }
 
     fn validate_request_sequence(&self, envelope: &ControlEnvelope) -> PlatformResult<()> {
+        if self.control_closed {
+            return Err(control_invalid(
+                "Excel save helper received a request after control-only clean shutdown",
+            ));
+        }
         if self
             .accepted_request_ids
             .iter()
@@ -434,10 +445,25 @@ impl ControlSession {
     }
 
     fn accept(&mut self, envelope: &ControlEnvelope, now_utc: u64) -> PlatformResult<Phase> {
+        if envelope.message_kind == MessageKind::OpenWritable {
+            // The attempt latch is intentionally set before payload validation:
+            // a malformed attempt must still prevent a later control-only close.
+            self.open_writable_attempted = true;
+        }
         envelope.validate(now_utc)?;
         self.validate_request_sequence(envelope)?;
 
         let payload = parse_control_payload(envelope)?;
+        let is_control_only_shutdown = envelope.message_kind == MessageKind::Shutdown
+            && self.phase == Phase::Open
+            && self.excel_identity.is_none()
+            && !self.open_writable_attempted;
+        if is_control_only_shutdown {
+            self.control_closed = true;
+            self.accepted_request_ids
+                .push_back(envelope.request_id.clone());
+            return Ok(self.phase);
+        }
         let next_phase = transition(self.phase, envelope.message_kind)?;
         let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
         let (workbook_path, excel_identity) = self.resolve_journal_values(envelope, &payload)?;
@@ -463,6 +489,10 @@ impl ControlSession {
         self.accepted_request_ids
             .push_back(envelope.request_id.clone());
         Ok(next_phase)
+    }
+
+    const fn is_control_closed(&self) -> bool {
+        self.control_closed
     }
 }
 
