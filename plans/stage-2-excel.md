@@ -1,6 +1,6 @@
 # 阶段 2 — Excel L1 COM + Adapter 规范化
 
-> 周期 6~8 周　状态：**InProgress（2026-12-03）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 / TASK-427 / TASK-428 / TASK-429 / TASK-430 / TASK-432 已完成；blocked docs PR #956 可在 main CI 成功后重跑；production control loop、真实 Host/helper crash acceptance、COM save 与 Tool surface 继续关闭。
+> 周期 6~8 周　状态：**InProgress（2026-12-03）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 / TASK-427 / TASK-428 / TASK-429 / TASK-430 / TASK-432 已完成；TASK-431 正在收口 control-only shutdown 与 terminal identity 的契约冲突；ADR-0113/0114/0115 Accepted，ADR-0116 Proposed；production control loop、真实 Host/helper crash acceptance、COM save 与 Tool surface 继续关闭。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
 > TASK-372 真实 Excel
@@ -196,6 +196,7 @@
 | 6s helper control channel | **TASK-429 ✅** | IPC contract / helper control | `tasks/TASK-429-excel-helper-local-control-channel-audit.md` | Done：源码级审计确认 NamedPipe/认证/framing 可复用，但 `WireMessage` 无 helper 私有控制载荷；ADR-0115 Proposed 经 `local_control.excel_save_helper.v1` capability 协商后启用封闭 `LocalControlRequest/Response`、唯一初始 channel `excel_save_helper_v1`、唯一 request-id/UTF-8 object/256 KiB 边界；独立 review 2 P2 已修复，PR #952 checks 11/11，merge `ecc04e7`，main CI `46807650957` attempt 2 success（attempt 1 helper identity flake）；ADR Accepted 前不实现 IPC/control loop |
 | 6t local-control carrier | **TASK-430 ✅** | IPC carrier / helper control | `tasks/TASK-430-excel-helper-local-control-ipc-carrier.md` | Done：ADR-0115 Accepted；新增封闭 `LocalControlRequest/Response`、两段式 capability `local_control.excel_save_helper_v1`、1..=64 bytes request id、UTF-8 object/256 KiB、验证后握手能力门、方向与 pending correlation；PR #954 checks 11/11，merge `c76ef82`，main CI `46837405492` success；不接 helper control loop 或 production surface |
 | 6u dependency gate | **TASK-432 ✅** | dependency security / lockfile | `tasks/TASK-432-pin-project-lite-yanked-remediation.md` | Done：`pin-project-lite` `0.2.17 -> 0.2.19`，PR #957 checks 11/11，merge `78be653`，main CI `47018724257` success；解除 blocked docs PR #956 的 cargo deny yanked 阻塞 |
+| 6v control-only shutdown contract | **TASK-431** | Excel T2.2 / helper IPC contract | `tasks/TASK-431-excel-helper-control-only-shutdown-contract.md` | Review：记录 `DRIFT-431-1`；ADR-0115 D7 的三步烟测与 ADR-0114 terminal identity 冲突已由 ADR-0116 Proposed 收口；不实现控制环或修改 spec/code |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 

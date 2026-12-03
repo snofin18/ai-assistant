@@ -135,8 +135,9 @@
 | **0113** | `0113-excel-t22-production-save-helper.md` | **Accepted** | Excel T2.2 production save 采用独立 helper process：完整 helper/Excel identity、NamedPipe 认证、有界 journal、save/rollback、Host crash 恢复与 production gate；2026-11-30 人类批准，spec 同步 Accepted，实现与 production 注册仍由后续独立卡把关（TASK-421） |
 | **0114** | `0114-excel-save-helper-phase-identity.md` | **Accepted** | 解决 `DRIFT-426-1`：保留单一 journal family，`request_id` / `workbook_path` 全阶段必填，`excel_identity` 仅 `starting/open` 可为 `null`；`writing/saved/closing/terminal` 必须完整，null identity 永不触发 Excel kill（2026-12-01 人类要求按优化项裁决；TASK-427） |
 | **0115** | `0115-local-control-payload-channel.md` | **Accepted** | 在既有认证 handshake 与 framing 后，经 `local_control.excel_save_helper_v1` capability 协商启用封闭 `LocalControlRequest` / `LocalControlResponse`；首个 channel 仅 `excel_save_helper_v1`，`request_id` 为唯一请求关联。不复用 ToolEnvelope/UI 信封、不暴露 raw transport、不允许任意 JSON 隧道。2026-12-02 人类批准，TASK-430 实现 carrier；Host/helper 控制环仍由后续卡交付（TASK-429 / TASK-430） |
+| **0116** | `0116-excel-helper-control-only-shutdown.md` | **Proposed** | 解决 `DRIFT-431-1`：仅在 `open + excel_identity=null + open_writable_attempted=false` 时允许 control-only clean shutdown；helper 不发布伪造 terminal、不删除 journal，只返回 `control_closed` 后退出；post-exit supervisor/recovery 在 helper exited + identity match 后清理，部分删除只报 Incident（2026-12-03 TASK-431） |
 
-**下一个可用编号：0116**（= §1 与 §2 已用最大号 **0115** + 1；由 `cargo run -p xtask -- adr-index`
+**下一个可用编号：0117**（= §1 与 §2 已用最大号 **0116** + 1；由 `cargo run -p xtask -- adr-index`
 的 `adr/next-number-wrong` 规则机器校验，写错即红灯）。
 
 **0027 不是新的可用号** —— 它已被“`#[allow]` 的唯一合法位置”这条决策占用；该号现已由
