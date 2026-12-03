@@ -1,6 +1,6 @@
 # TASK-433 Excel helper control-only shutdown state
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper control state
 
 ---
@@ -84,7 +84,7 @@ git diff --check
 - [ ] 合法 control-only shutdown 返回显式关闭信号且不发布 terminal。
 - [ ] identity 非空、错误 phase、latch 已置位和后续请求全部 fail-closed。
 - [ ] 无 journal 删除、真实 helper、Excel/COM、公共 API/schema/依赖变更。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ## 依赖
 
@@ -150,7 +150,7 @@ git diff --check
 
 ### 5. 偏差
 
-- 本轮开始时有 4 次 `exec_command` 误填 `shell: "bash"`；
+- 本轮有 6 次 `exec_command` 误填 `shell: "bash"`；
   项目 PreToolUse hook 已将它们重写为 Windows PowerShell，但这仍是本轮实现流程偏差。
 - ADR 状态行的 CJK 上下文使 `apply_patch` 匹配失败，已改用
   UTF-8 文件 API 完成精确替换，并用 diff 逐行复核。
@@ -170,8 +170,9 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待完成。
-- evidence PR：合并后单独回填。
+- implementation PR：#960，checks 22（21 success + 1 skipped），merge `59bc83b5b64bca9f87b313620fb8279e2975ff57`。
+- post-merge main CI：`47045042852` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
