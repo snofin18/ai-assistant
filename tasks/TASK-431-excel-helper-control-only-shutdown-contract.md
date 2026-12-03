@@ -1,6 +1,6 @@
 # TASK-431 Excel helper control-only shutdown contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper IPC contract reconciliation
 
 ---
@@ -132,7 +132,7 @@ git diff --check
 - [x] ADR-0116 Proposed 冻结 control-only clean shutdown 的 allowed/denied 条件。
 - [x] 替代方案、拒绝理由、实现门禁和负向测试清单完整。
 - [x] 产品代码、spec、公共 API/schema/ErrorCode、依赖与 production surface 零改动。
-- [ ] PR/CI/merge/main CI 证据待 evidence 阶段完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -165,7 +165,12 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / checks / merge / main CI：待回填。
+- implementation PR #956：checks 11/11 success（blocked dependency 修复后重跑）。
+- merge：`1218a2a90d5fe3b3f7c2c9339f9a0578b037df84`。
+- post-merge main CI `47028164722` success。
+- dependency unblock：TASK-432 PR #957 merge `78be653` / main CI `47018724257`
+  success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
