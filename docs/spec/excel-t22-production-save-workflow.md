@@ -133,6 +133,29 @@ starting
 `starting/open` 可在 Excel 尚未创建或完成身份验证时发布 journal；进入 `writing`
 前必须由 `open_writable` 补齐并验证完整 Excel identity。
 
+### 5.1 Control-only clean shutdown
+
+helper 在尚未拥有 Excel 时，可以完成一次 control-only clean shutdown：
+
+```text
+start_session -> heartbeat -> shutdown
+```
+
+该分支只允许同时满足以下条件：
+
+- 当前 phase 为 `open`；
+- `excel_identity` 为 `null`；
+- 当前进程从未收到过 `open_writable`；
+- `open_writable_attempted` latch 为 `false`；
+- `shutdown` payload、helper identity、request id 与 deadline 均通过校验。
+
+收到任何 `open_writable` message kind 时，必须在 payload 校验、journal 发布和
+identity 变更之前将 `open_writable_attempted` 永久置为 `true`；进程内不得重置。
+control-only shutdown 不发布 `terminal` journal、不删除已有 `starting/open` journal，
+只返回显式的 `control_closed` 结果并退出 helper。supervisor/recovery 只有在收到
+匹配的 clean response、helper 已退出且 identity 匹配后，才允许清理 early journal；
+部分删除失败必须返回 `Incident` 并保留剩余证据。
+
 失败分支：
 
 - `starting` 失败：不创建 Excel，不发布 journal 成功标记；

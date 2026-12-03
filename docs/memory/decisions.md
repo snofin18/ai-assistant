@@ -363,3 +363,8 @@
 ## 2026-12-03 追加（ADR-0116，Proposed）
 
 - [2026-12-03][DECISION][src:ADR-0116 Proposed；TASK-431] **真实 helper 的 control-only clean shutdown 必须先收口 terminal identity 冲突**：ADR-0115 D7 要求 `start_session -> heartbeat -> shutdown`，但 ADR-0114 D3 要求 `terminal` 具有完整 Excel identity，当前 `open` 阶段尚无 identity，且 state machine 只允许 `closing -> shutdown -> terminal`。ADR-0116 Proposed 冻结最小补充：仅当 phase=`open`、`excel_identity=null`、`open_writable_attempted=false` 时允许 clean shutdown；收到 `open_writable` 时须在任何校验/副作用前永久 latch attempt，进程内不可重置。helper 不发布伪造 terminal、不删除 journal，只返回 `control_closed` 并退出；supervisor/recovery 只有在 clean response + helper 已退出后才清理 early journal，部分删除失败进入 Incident。任何已有 Excel identity 或进入 `writing` 后仍走原 save/close/terminal 路径。接受前不得改 control state machine、workflow spec 或真实 helper binary。
+
+
+## 2026-12-03 追加（ADR-0116，Accepted）
+
+- [2026-12-03][DECISION][src:ADR-0116 Accepted；TASK-433] **人类批准 control-only clean shutdown 契约**：仅允许 `open + excel_identity=null + open_writable_attempted=false` 的 `start_session -> heartbeat -> shutdown`。收到 `open_writable` message kind 时，必须在 payload 校验、journal 发布与 identity 变更之前永久 latch；helper 不发布伪造 `terminal`、不删除 early journal，只返回 `control_closed`。TASK-433 实现 test-only 状态机；真实 helper 闭环、supervisor cleanup 和 crash 负测留给后续卡。

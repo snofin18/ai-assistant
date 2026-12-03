@@ -461,6 +461,74 @@ fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
 }
 
 #[test]
+fn test_control_only_shutdown_allows_open_null_identity_without_terminal() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    let before = phase_names(&root.path)?;
+    assert_eq!(
+        session.accept(&envelope(MessageKind::Shutdown, "shutdown"), 100)?,
+        Phase::Open
+    );
+    assert!(session.is_control_closed());
+    assert_eq!(session.phase, Phase::Open);
+    assert!(session.excel_identity.is_none());
+    assert_eq!(phase_names(&root.path)?, before);
+    assert!(
+        session
+            .accept(&envelope(MessageKind::Heartbeat, "after-close"), 100)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn test_open_writable_attempt_latches_before_payload_validation() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    let malformed = ControlEnvelope {
+        payload: object([("operation", string("open_writable"))]),
+        ..open_envelope("bad-open")
+    };
+    assert!(session.accept(&malformed, 100).is_err());
+    assert!(session.open_writable_attempted);
+    assert_eq!(session.phase, Phase::Open);
+    let before = phase_names(&root.path)?;
+    assert!(
+        session
+            .accept(
+                &envelope(MessageKind::Shutdown, "shutdown-after-attempt"),
+                100
+            )
+            .is_err()
+    );
+    assert!(!session.is_control_closed());
+    assert_eq!(session.phase, Phase::Open);
+    assert_eq!(phase_names(&root.path)?, before);
+    Ok(())
+}
+
+#[test]
+fn test_control_only_shutdown_rejects_non_null_excel_identity() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    session.excel_identity = Some(excel_identity());
+    assert!(
+        session
+            .accept(
+                &envelope(MessageKind::Shutdown, "shutdown-with-identity"),
+                100
+            )
+            .is_err()
+    );
+    assert!(!session.is_control_closed());
+    assert_eq!(session.phase, Phase::Open);
+    Ok(())
+}
+
+#[test]
 fn test_invalid_transition_and_journal_failure_do_not_advance() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let mut session = session(&root.path)?;

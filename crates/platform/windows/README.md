@@ -163,6 +163,11 @@
   exact-field schema v1 and never cleans Excel while the helper remains live. This harness
   does not connect to production Host runtime, task-end caller, COM save, `ToolBus`,
   `tools.json`, rollback, or assembly.
+- **Excel save-helper control-only shutdown remains test-only** (TASK-433 /
+  ADR-0116): `open_writable_attempted` is latched before payload validation. Only
+  `open + null excel_identity + never open_writable` can return `control_closed`;
+  no `terminal` journal is published and early journal is retained. The real helper
+  loop and supervisor cleanup remain follow-up work.
 - **Excel save-helper phase identity is now a single test-only schema** (TASK-427 /
   ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
   every phase. `excel_identity` may be `null` only for `starting/open`; it must be
