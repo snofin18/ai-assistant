@@ -145,6 +145,10 @@ git diff --check
   部分删除只报 Incident；复审 no P0-P2。
 - 首次修订 decisions 条目时在 guard release 后写入，发现后重新取锁、在持锁状态
   追加不可重置 latch 说明并 release；流程偏差在此记录。
+- `DRIFT-431-2`：PR #956 的 `cargo deny` 在 advisory DB 中检出 yanked
+  `pin-project-lite 0.2.17`（经 `futures-util` / `tokio` / `rmcp` 进入）。
+  本卡是 docs-only，按项目规则不得顺手修改 `Cargo.lock`、不得 waive cargo deny；
+  需独立依赖修复卡。PR 保持 open，TASK-431 不合并、不标 Done。
 
 ### 6. 新增长期记忆
 
