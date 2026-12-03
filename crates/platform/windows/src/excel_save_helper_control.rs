@@ -18,11 +18,15 @@
 //! 4. a control-only shutdown never publishes `terminal` or deletes early journal.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
-use crate::cdp::{JsonValue, empty_object, encode, object, parse, string, unsigned};
+#[cfg(test)]
+use crate::cdp::empty_object;
+use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
+use windows::Win32::Foundation::FILETIME;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
 const CONTROL_SCHEMA_VERSION: u16 = 1;
 const MAX_REQUEST_ID_BYTES: usize = 64;
@@ -38,7 +42,9 @@ mod journal;
 #[path = "excel_save_helper_control_payload.rs"]
 mod payload;
 
-use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, PhaseJournalStore, journal_io_error};
+use journal::PhaseJournalStore;
+#[cfg(test)]
+use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, journal_io_error};
 use payload::{ControlPayload, ExcelIdentity, encode_excel_identity, parse_control_payload};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +92,13 @@ impl MessageKind {
     }
 }
 
+/// Durable Excel helper lifecycle phase.
+///
+/// `Starting` and `Open` may carry a null Excel identity. `Writing`, `Saved`,
+/// `Closing`, and `Terminal` require a complete Excel identity. The value has
+/// no side effects; phase transitions are validated by `ControlSession`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub enum Phase {
     Starting,
     Open,
     Writing,
@@ -141,7 +152,12 @@ impl HelperIdentity {
 }
 
 #[derive(Debug, Clone)]
-struct ControlEnvelope {
+/// Exact, bounded control message received from the authenticated helper peer.
+///
+/// Construction validates all fields, identity, deadline, and payload bounds.
+/// Parsing is read-only; accepted messages may publish a journal only through
+/// `ControlSession::accept`.
+pub struct ControlEnvelope {
     schema_version: u16,
     message_kind: MessageKind,
     request_id: String,
@@ -153,7 +169,7 @@ struct ControlEnvelope {
 }
 
 impl ControlEnvelope {
-    fn parse(input: &[u8], now_utc: u64) -> PlatformResult<Self> {
+    pub(super) fn parse(input: &[u8], now_utc: u64) -> PlatformResult<Self> {
         if input.is_empty() || input.len() > MAX_CONTROL_ENVELOPE_BYTES {
             return Err(control_invalid(
                 "Excel save helper control envelope is empty or exceeds its bound",
@@ -202,6 +218,7 @@ impl ControlEnvelope {
         Ok(envelope)
     }
 
+    #[cfg(test)]
     fn encode(&self) -> String {
         encode(&object([
             ("schema_version", unsigned(u64::from(self.schema_version))),
@@ -327,7 +344,12 @@ impl BoundSession {
     }
 }
 
-struct ControlSession {
+/// Single-helper control state and its bounded phase journal.
+///
+/// The trusted helper identity is fixed at construction. `accept` validates
+/// one envelope before publishing any durable phase, and a control-only
+/// shutdown is terminal for the in-memory loop without writing `terminal`.
+pub struct ControlSession {
     phase: Phase,
     trusted_helper_identity: HelperIdentity,
     bound_session: Option<BoundSession>,
@@ -354,6 +376,27 @@ impl ControlSession {
             accepted_request_ids: VecDeque::new(),
             journal,
         })
+    }
+
+    pub(super) fn new_for_process(
+        pipe_nonce: String,
+        journal_root: PathBuf,
+    ) -> PlatformResult<Self> {
+        let identity = HelperIdentity {
+            process_id: std::process::id(),
+            start_time_100ns: current_process_start_time_100ns()?,
+            executable_path: std::env::current_exe()
+                .map_err(|error| {
+                    PlatformError::new(
+                        ErrorCode::Fatal,
+                        format!("current helper executable path is unavailable: {error}"),
+                    )
+                })?
+                .to_string_lossy()
+                .into_owned(),
+            pipe_nonce,
+        };
+        Self::new(identity, PhaseJournalStore::new(journal_root)?)
     }
 
     fn validate_request_sequence(&self, envelope: &ControlEnvelope) -> PlatformResult<()> {
@@ -444,7 +487,11 @@ impl ControlSession {
         }
     }
 
-    fn accept(&mut self, envelope: &ControlEnvelope, now_utc: u64) -> PlatformResult<Phase> {
+    pub(super) fn accept(
+        &mut self,
+        envelope: &ControlEnvelope,
+        now_utc: u64,
+    ) -> PlatformResult<Phase> {
         if envelope.message_kind == MessageKind::OpenWritable {
             // The attempt latch is intentionally set before payload validation:
             // a malformed attempt must still prevent a later control-only close.
@@ -491,8 +538,12 @@ impl ControlSession {
         Ok(next_phase)
     }
 
-    const fn is_control_closed(&self) -> bool {
+    pub(super) const fn is_control_closed(&self) -> bool {
         self.control_closed
+    }
+
+    pub(super) const fn phase_name(&self) -> &'static str {
+        self.phase.as_str()
     }
 }
 
@@ -573,6 +624,31 @@ fn required_u64(fields: &BTreeMap<String, JsonValue>, field: &str) -> PlatformRe
 
 fn control_invalid(message: impl Into<String>) -> PlatformError {
     PlatformError::new(ErrorCode::ToolInvalidArgs, message)
+}
+
+fn current_process_start_time_100ns() -> PlatformResult<u64> {
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: the current process pseudo-handle is valid for the duration of
+    // this call and all FILETIME outputs point to distinct writable storage.
+    unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &raw mut creation,
+            &raw mut exit,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    }
+    .map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("current helper process creation time is unavailable: {error:?}"),
+        )
+    })?;
+    Ok((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
 }
 
 #[cfg(test)]

@@ -11,7 +11,10 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use assistant_ipc::{NamedPipeTransport, Transport, client_handshake, generate_session_id};
+use assistant_ipc::{
+    LocalControlRequest, LocalControlResponse, NamedPipeTransport, Transport, WireMessage,
+    client_handshake, generate_session_id, local_control_excel_save_helper_capability,
+};
 use assistant_platform_api::PlatformResult;
 
 #[allow(dead_code)]
@@ -42,6 +45,7 @@ fn helper_request(pipe_name: &str, timeout: Duration) -> PlatformResult<HelperLa
         pipe_name.to_owned(),
         TOKEN_ENVIRONMENT.to_owned(),
         host_image,
+        std::env::temp_dir(),
         timeout,
     )
 }
@@ -92,10 +96,93 @@ fn new_session() -> PlatformResult<(String, String)> {
 fn connect_and_handshake(
     pipe_name: &str,
     token: &str,
-) -> Result<assistant_ipc::ServerHello, assistant_ipc::IpcError> {
+) -> Result<(NamedPipeTransport, assistant_ipc::ServerHello), assistant_ipc::IpcError> {
     let mut transport = NamedPipeTransport::client(pipe_name)?;
     transport.connect(IDENTITY_TIMEOUT)?;
-    client_handshake(&mut transport, token, Vec::new(), IDENTITY_TIMEOUT)
+    let capability = match local_control_excel_save_helper_capability() {
+        Ok(capability) => capability,
+        Err(error) => {
+            return Err(assistant_ipc::IpcError::Serialization {
+                message: error.to_string(),
+            });
+        }
+    };
+    let hello = client_handshake(&mut transport, token, vec![capability], IDENTITY_TIMEOUT)?;
+    Ok((transport, hello))
+}
+
+fn control_request(
+    kind: &str,
+    request_id: &str,
+    identity: &ProcessIdentity,
+    pipe_name: &str,
+) -> Result<LocalControlRequest, assistant_ipc::IpcError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| assistant_ipc::IpcError::Serialization {
+            message: error.to_string(),
+        })?
+        .as_secs();
+    let operation_payload = if kind == "start_session" {
+        r#"{"operation":"start_session","workbook_path":"C:\\work\\book.xlsx"}"#.to_owned()
+    } else {
+        format!(r#"{{"operation":{}}}"#, json_string(kind))
+    };
+    let wire_json = format!(
+        r#"{{"LocalControlRequest":{{"channel":"excel_save_helper_v1","request_id":{},"payload":{{"schema_version":1,"message_kind":{},"request_id":{},"task_id":7,"session_id":9,"request_deadline_utc":{},"helper_identity":{{"process_id":{},"start_time_100ns":{},"executable_path":{},"pipe_nonce":{}}},"payload":{}}}}}}}"#,
+        json_string(request_id),
+        json_string(kind),
+        json_string(request_id),
+        now + 300,
+        identity.process_id,
+        identity.start_time_100ns,
+        json_string(&identity.executable_path),
+        json_string(pipe_name),
+        operation_payload
+    );
+    let message = WireMessage::from_json(wire_json.as_bytes())?;
+    let WireMessage::LocalControlRequest(request) = message else {
+        return Err(assistant_ipc::IpcError::UnexpectedMessage {
+            expected: "LocalControlRequest",
+            actual: message.kind(),
+        });
+    };
+    Ok(request)
+}
+
+fn json_string(value: &str) -> String {
+    let mut escaped = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            character => escaped.push(character),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+fn send_control(
+    transport: &mut NamedPipeTransport,
+    request: &LocalControlRequest,
+) -> Result<LocalControlResponse, assistant_ipc::IpcError> {
+    transport.send(
+        &WireMessage::LocalControlRequest(request.clone()),
+        IDENTITY_TIMEOUT,
+    )?;
+    let response = transport.recv(IDENTITY_TIMEOUT)?;
+    let WireMessage::LocalControlResponse(response) = response else {
+        return Err(assistant_ipc::IpcError::UnexpectedMessage {
+            expected: "LocalControlResponse",
+            actual: response.kind(),
+        });
+    };
+    response.validate_for_request(request)?;
+    Ok(response)
 }
 
 fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
@@ -123,8 +210,38 @@ fn test_supervisor_launches_identity_bound_helper_and_completes_handshake() -> P
     assert!(process_id > 0);
     assert!(helper.identity().start_time_100ns > 0);
 
-    let handshake = connect_and_handshake(&pipe_name, &token);
-    assert!(handshake.is_ok(), "helper handshake: {handshake:?}");
+    let session = connect_and_handshake(&pipe_name, &token);
+    assert!(session.is_ok(), "helper handshake failed");
+    let Ok((mut transport, _hello)) = session else {
+        return Err(supervisor::supervisor_invalid("helper session unavailable"));
+    };
+    for (kind, request_id) in [
+        ("start_session", "start"),
+        ("heartbeat", "heartbeat"),
+        ("shutdown", "shutdown"),
+    ] {
+        let request =
+            control_request(kind, request_id, helper.identity(), &pipe_name).map_err(|error| {
+                supervisor::supervisor_invalid(format!("control request {kind} failed: {error}"))
+            })?;
+        let response = send_control(&mut transport, &request).map_err(|error| {
+            supervisor::supervisor_invalid(format!("control response {kind} failed: {error}"))
+        })?;
+        let operation = response
+            .payload
+            .as_value()
+            .get("operation")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        assert_eq!(
+            operation,
+            if kind == "shutdown" {
+                "control_closed"
+            } else {
+                "accepted"
+            }
+        );
+    }
     let status = helper.wait_for_exit(IDENTITY_TIMEOUT)?;
     assert!(status.success(), "helper status: {status}");
     assert_process_gone(process_id)

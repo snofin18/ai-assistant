@@ -11,19 +11,25 @@
 //! - no generic command execution and no second IPC framing implementation.
 
 use std::ffi::OsString;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use assistant_ipc::{
-    IpcError, NamedPipeTransport, Transport, generate_session_id, peer_process_image_path,
-    server_handshake, validate_authentication_token,
+    IpcError, LocalControlChannel, LocalControlPayload, LocalControlResponse, NamedPipeTransport,
+    Transport, WireMessage, generate_session_id, local_control_excel_save_helper_capability,
+    local_control_excel_save_helper_is_negotiated, peer_process_image_path, server_handshake,
+    validate_authentication_token,
 };
+
+use crate::excel_save_helper_control::{ControlEnvelope, ControlSession};
 
 const MAX_PIPE_NAME_BYTES: usize = 200;
 const MAX_TOKEN_ENV_NAME_BYTES: usize = 128;
 const MAX_HOST_IMAGE_BYTES: usize = 32_768;
+const MAX_JOURNAL_ROOT_BYTES: usize = 1_024;
 const MIN_TIMEOUT_MS: u64 = 100;
 const MAX_TIMEOUT_MS: u64 = 30_000;
+const CONTROL_CLOSED_DRAIN: Duration = Duration::from_millis(250);
 
 /// Stable process exit codes for the helper executable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +84,7 @@ pub struct HelperOptions {
     pub pipe_name: String,
     pub token_environment_variable: String,
     pub allowed_host_image: String,
+    pub journal_root: PathBuf,
     pub timeout: Duration,
 }
 
@@ -93,11 +100,13 @@ impl HelperOptions {
         pipe_name: String,
         token_environment_variable: String,
         allowed_host_image: String,
+        journal_root: PathBuf,
         timeout: Duration,
     ) -> Result<Self, HelperServerError> {
         validate_pipe_name(&pipe_name)?;
         validate_token_environment_variable(&token_environment_variable)?;
         validate_host_image(&allowed_host_image)?;
+        validate_journal_root(&journal_root)?;
         if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS)
             .contains(&u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX))
         {
@@ -107,6 +116,7 @@ impl HelperOptions {
             pipe_name,
             token_environment_variable,
             allowed_host_image,
+            journal_root,
             timeout,
         })
     }
@@ -128,6 +138,7 @@ pub fn parse_arguments(
     let mut pipe_name = None;
     let mut token_environment_variable = None;
     let mut allowed_host_image = None;
+    let mut journal_root = None;
     let mut timeout = None;
     let mut arguments = arguments.into_iter();
 
@@ -138,6 +149,7 @@ pub fn parse_arguments(
             &mut pipe_name,
             &mut token_environment_variable,
             &mut allowed_host_image,
+            &mut journal_root,
             &mut timeout,
         )?;
     }
@@ -146,6 +158,7 @@ pub fn parse_arguments(
         take_required(pipe_name)?,
         take_required(token_environment_variable)?,
         take_required(allowed_host_image)?,
+        take_required(journal_root)?,
         take_required(timeout)?,
     )
 }
@@ -154,6 +167,7 @@ enum HelperArgument {
     Pipe(String),
     TokenEnvironment(String),
     HostImage(String),
+    JournalRoot(String),
     Timeout(Duration),
 }
 
@@ -174,6 +188,10 @@ fn parse_argument(
             arguments,
             "--host-image",
         )?)),
+        "--journal-root" => Ok(HelperArgument::JournalRoot(next_utf8_value(
+            arguments,
+            "--journal-root",
+        )?)),
         "--timeout-ms" => Ok(HelperArgument::Timeout(parse_timeout(&next_utf8_value(
             arguments,
             "--timeout-ms",
@@ -187,12 +205,14 @@ fn apply_argument(
     pipe_name: &mut Option<String>,
     token_environment_variable: &mut Option<String>,
     allowed_host_image: &mut Option<String>,
+    journal_root: &mut Option<PathBuf>,
     timeout: &mut Option<Duration>,
 ) -> Result<(), HelperServerError> {
     match argument {
         HelperArgument::Pipe(value) => set_slot(pipe_name, value),
         HelperArgument::TokenEnvironment(value) => set_slot(token_environment_variable, value),
         HelperArgument::HostImage(value) => set_slot(allowed_host_image, value),
+        HelperArgument::JournalRoot(value) => set_slot(journal_root, PathBuf::from(value)),
         HelperArgument::Timeout(value) => set_slot(timeout, value),
     }
 }
@@ -221,14 +241,96 @@ pub fn serve_once(options: &HelperOptions, token: &str) -> Result<(), HelperServ
         return Err(HelperServerError::PeerIdentityRejected);
     }
     let session_id = generate_session_id()?;
+    let capability =
+        local_control_excel_save_helper_capability().map_err(HelperServerError::from)?;
     server_handshake(
         &mut transport,
         token,
-        Vec::new(),
+        vec![capability],
         &session_id,
         options.timeout,
-    )?;
-    Ok(())
+    )
+    .and_then(|handshake| {
+        if local_control_excel_save_helper_is_negotiated(
+            &handshake.client_hello.capabilities,
+            &handshake.server_hello.capabilities,
+        ) {
+            Ok(())
+        } else {
+            Err(IpcError::UnexpectedMessage {
+                expected: "local_control.excel_save_helper_v1 capability",
+                actual: "non-negotiated handshake",
+            })
+        }
+    })?;
+
+    let mut control =
+        ControlSession::new_for_process(options.pipe_name.clone(), options.journal_root.clone())
+            .map_err(|_| HelperServerError::Ipc)?;
+    serve_control_loop(&mut transport, options, &mut control)
+}
+
+fn serve_control_loop<T: Transport>(
+    transport: &mut T,
+    options: &HelperOptions,
+    control: &mut ControlSession,
+) -> Result<(), HelperServerError> {
+    loop {
+        let message = transport.recv(options.timeout)?;
+        let WireMessage::LocalControlRequest(request) = message else {
+            return Err(HelperServerError::Ipc);
+        };
+        if request.channel != LocalControlChannel::ExcelSaveHelperV1 {
+            return Err(HelperServerError::Ipc);
+        }
+        let now_utc = unix_seconds()?;
+        let envelope_bytes = request.payload.as_value().to_string();
+        let envelope = ControlEnvelope::parse(envelope_bytes.as_bytes(), now_utc)
+            .map_err(|_| HelperServerError::Ipc)?;
+        control
+            .accept(&envelope, now_utc)
+            .map_err(|_| HelperServerError::Ipc)?;
+
+        let mut response_value = request.payload.as_value().clone();
+        let fields = response_value
+            .as_object_mut()
+            .ok_or(HelperServerError::Ipc)?;
+        fields.clear();
+        let operation = if control.is_control_closed() {
+            "control_closed"
+        } else {
+            "accepted"
+        };
+        fields.insert("operation".to_owned(), operation.into());
+        fields.insert("phase".to_owned(), control.phase_name().into());
+        fields.insert(
+            "control_closed".to_owned(),
+            control.is_control_closed().into(),
+        );
+        let response_payload =
+            LocalControlPayload::new(response_value).map_err(HelperServerError::from)?;
+        let response =
+            LocalControlResponse::new(request.channel, request.request_id, response_payload);
+        transport.send(
+            &WireMessage::LocalControlResponse(response),
+            options.timeout,
+        )?;
+        if control.is_control_closed() {
+            // `DisconnectNamedPipe` discards unread bytes. Give a local client
+            // one bounded drain window before returning and closing the server
+            // side; the response is already fully written to the pipe.
+            std::thread::sleep(CONTROL_CLOSED_DRAIN);
+            transport.close()?;
+            return Ok(());
+        }
+    }
+}
+
+fn unix_seconds() -> Result<u64, HelperServerError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|_| HelperServerError::Ipc)
 }
 
 fn next_utf8_value(
@@ -283,6 +385,18 @@ fn validate_host_image(path: &str) -> Result<(), HelperServerError> {
         || path.len() > MAX_HOST_IMAGE_BYTES
         || path.contains('\0')
         || !Path::new(path).is_absolute()
+    {
+        return Err(HelperServerError::InvalidArguments);
+    }
+    Ok(())
+}
+
+fn validate_journal_root(path: &Path) -> Result<(), HelperServerError> {
+    let text = path.to_str().ok_or(HelperServerError::InvalidArguments)?;
+    if text.is_empty()
+        || text.len() > MAX_JOURNAL_ROOT_BYTES
+        || !path.is_absolute()
+        || !path.is_dir()
     {
         return Err(HelperServerError::InvalidArguments);
     }

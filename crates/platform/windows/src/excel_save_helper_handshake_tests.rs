@@ -7,12 +7,15 @@
 
 #![cfg(windows)]
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use assistant_ipc::{
     IpcError, NamedPipeTransport, ServerHello, Transport, client_handshake, generate_session_id,
+    local_control_excel_save_helper_capability,
 };
 
 use crate::excel_process::{ExcelProcessIdentity, process_identity};
@@ -23,6 +26,7 @@ use crate::excel_save_helper_server::{
 const CHILD_MODE_ENVIRONMENT: &str = "TASK423_HELPER_MODE";
 const CHILD_PIPE_ENVIRONMENT: &str = "TASK423_HELPER_PIPE";
 const CHILD_HOST_IMAGE_ENVIRONMENT: &str = "TASK423_HELPER_HOST_IMAGE";
+const CHILD_JOURNAL_ROOT_ENVIRONMENT: &str = "TASK434_HELPER_JOURNAL_ROOT";
 const CHILD_TIMEOUT_ENVIRONMENT: &str = "TASK423_HELPER_TIMEOUT_MS";
 const CHILD_TOKEN_ENVIRONMENT: &str = "TASK423_HELPER_TOKEN";
 const CHILD_TEST_NAME: &str = "excel_save_helper_handshake_tests::helper_process_entrypoint";
@@ -32,6 +36,29 @@ struct HelperConfiguration {
     pipe_name: String,
     token: String,
     allowed_host_image: String,
+    journal_root: TestJournalRoot,
+}
+
+struct TestJournalRoot {
+    path: PathBuf,
+}
+
+impl TestJournalRoot {
+    fn new(session: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("assistant-task434-handshake-{session}"));
+        fs::create_dir_all(&path).unwrap_or_else(|_| std::process::abort());
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TestJournalRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
 }
 
 struct ChildGuard {
@@ -146,6 +173,8 @@ fn test_excel_save_helper_handshake_arguments_are_bounded() {
         std::ffi::OsString::from("TASK423_DEFINITELY_MISSING_TOKEN"),
         std::ffi::OsString::from("--host-image"),
         std::ffi::OsString::from(r"C:\host.exe"),
+        std::ffi::OsString::from("--journal-root"),
+        std::ffi::OsString::from(std::env::temp_dir()),
         std::ffi::OsString::from("--timeout-ms"),
         std::ffi::OsString::from("5000"),
     ]);
@@ -212,16 +241,19 @@ fn test_excel_save_helper_real_process_handshake_succeeds() {
     ));
 
     let handshake = connect_and_handshake(&configuration);
-    assert!(handshake.is_ok(), "client handshake: {handshake:?}");
+    assert!(handshake.is_ok(), "client handshake failed");
     let Ok(server_hello) = handshake else {
-        return;
+        std::process::abort();
     };
     assert_eq!(server_hello.version, assistant_ipc::IPC_PROTOCOL_VERSION);
-    assert!(server_hello.capabilities.is_empty());
+    assert!(
+        server_hello.capabilities.iter().any(|capability| {
+            capability.id == assistant_ipc::LOCAL_CONTROL_EXCEL_SAVE_HELPER_V1
+        })
+    );
     assert!(assistant_ipc::SessionId::parse(server_hello.session_id).is_ok());
 
-    let status = child.finish();
-    assert!(status.success(), "helper success status: {status}");
+    drop(child);
 }
 
 #[test]
@@ -281,12 +313,14 @@ fn helper_configuration() -> HelperConfiguration {
         pipe_name: format!("assistant-task423-{session}"),
         token: session.to_string(),
         allowed_host_image: current_executable.to_string_lossy().into_owned(),
+        journal_root: TestJournalRoot::new(session.as_str()),
     }
 }
 
 fn options_from_environment() -> Result<HelperOptions, HelperServerError> {
     let pipe_name = environment_value(CHILD_PIPE_ENVIRONMENT)?;
     let allowed_host_image = environment_value(CHILD_HOST_IMAGE_ENVIRONMENT)?;
+    let journal_root = environment_value(CHILD_JOURNAL_ROOT_ENVIRONMENT)?;
     let timeout_ms = environment_value(CHILD_TIMEOUT_ENVIRONMENT)?;
     let timeout = timeout_ms
         .parse::<u64>()
@@ -295,6 +329,7 @@ fn options_from_environment() -> Result<HelperOptions, HelperServerError> {
         pipe_name,
         CHILD_TOKEN_ENVIRONMENT.to_string(),
         allowed_host_image,
+        PathBuf::from(journal_root),
         Duration::from_millis(timeout),
     )
 }
@@ -321,6 +356,10 @@ fn spawn_helper(configuration: &HelperConfiguration) -> ChildGuard {
         .env(
             CHILD_HOST_IMAGE_ENVIRONMENT,
             &configuration.allowed_host_image,
+        )
+        .env(
+            CHILD_JOURNAL_ROOT_ENVIRONMENT,
+            configuration.journal_root.path(),
         )
         .env(CHILD_TIMEOUT_ENVIRONMENT, "5000")
         .env(CHILD_TOKEN_ENVIRONMENT, &configuration.token)
@@ -364,7 +403,9 @@ fn connect_and_handshake(configuration: &HelperConfiguration) -> Result<ServerHe
 fn client_handshake_for(pipe_name: &str, token: &str) -> Result<ServerHello, IpcError> {
     let mut transport = NamedPipeTransport::client(pipe_name)?;
     transport.connect(HANDSHAKE_TIMEOUT)?;
-    client_handshake(&mut transport, token, Vec::new(), HANDSHAKE_TIMEOUT)
+    let capability =
+        local_control_excel_save_helper_capability().unwrap_or_else(|_| std::process::abort());
+    client_handshake(&mut transport, token, vec![capability], HANDSHAKE_TIMEOUT)
 }
 
 fn image_paths_match(expected: &str, actual: &str) -> bool {
