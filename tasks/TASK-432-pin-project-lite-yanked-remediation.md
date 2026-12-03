@@ -1,6 +1,6 @@
 # TASK-432 pin-project-lite yanked remediation
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 / dependency security remediation
 
 ---
@@ -139,7 +139,7 @@ git diff --check
 - [x] `Cargo.lock` 之外没有依赖声明变化，未放宽 deny。
 - [x] `cargo deny check` 全绿，yanked 错误消失。
 - [x] fmt、clippy、workspace tests、arch、schema/codegen、文档门禁和 replay 全绿。
-- [ ] PR 合并并记录 merge / checks / post-merge main CI。
+- [x] PR 合并并记录 merge / checks / post-merge main CI。
 
 ### 5. 偏差
 
@@ -162,7 +162,12 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / checks / merge / post-merge main CI：待回填。
+- implementation PR #957：checks 11/11 success；Windows
+  `excel_save_helper_binary` 前两次命中既有 identity-capture flake，第三次重跑
+  成功；最终 0 failed / 0 pending。
+- merge：`78be653e009c28f8719624fe7e5dda3dabb529fb`。
+- post-merge main CI `47018724257` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
