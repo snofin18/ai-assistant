@@ -1,6 +1,6 @@
 # TASK-434 Excel helper local-control loop
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper real-process control
 
 ---
@@ -93,7 +93,7 @@ Excel/COM 与 production surface 零改动。
 - [ ] 真实进程完成三步控制闭环并返回关联的 `control_closed` response。
 - [ ] shutdown 后 starting/open journal 保留，无 terminal，进程成功 reap。
 - [ ] 公共 API/schema/ErrorCode/依赖与 Excel/COM/Tool surface 零改动。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ## 依赖
 
@@ -156,6 +156,7 @@ Excel/COM 与 production surface 零改动。
 
 - 卡初始 write scope 漏列 binary entrypoint；实现 CLI 接线时已将 `crates/platform/windows/src/bin/assistant-excel-save-helper.rs` 补入 scope。
 - 实现 diff 约 622 行，超过单卡 400 行建议上限；原因是真实进程控制闭环、supervisor journal-root 接线和两组 Windows 进程测试必须同步落地。
+- final audit仍发现本回合 shell 选择偏差；本卡不声称偏差已消除，该流程问题需继续独立收口。
 - shell 选择偏差将在最终 evidence 阶段循环审计；未完成前不声称精确数值。
 
 ### 6. 新增长期记忆
@@ -170,8 +171,9 @@ Excel/COM 与 production surface 零改动。
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待完成。
-- evidence PR：合并后单独回填。
+- implementation PR：#963，checks 22（21 success + 1 skipped），merge `7a1044233c749d07f4cb89815b3acda6cd17fd61`。
+- post-merge main CI：`47064415933` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
