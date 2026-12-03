@@ -150,7 +150,7 @@ git diff --check
 
 ### 5. 偏差
 
-- 本轮有 6 次 `exec_command` 误填 `shell: "bash"`；
+- 本轮有 9 次 `exec_command` 误填 `shell: "bash"`；
   项目 PreToolUse hook 已将它们重写为 Windows PowerShell，但这仍是本轮实现流程偏差。
 - ADR 状态行的 CJK 上下文使 `apply_patch` 匹配失败，已改用
   UTF-8 文件 API 完成精确替换，并用 diff 逐行复核。
