@@ -1,6 +1,6 @@
 # TASK-435 Excel helper clean-control journal cleanup
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / test-only supervisor recovery
 
 ---
@@ -126,7 +126,7 @@ git diff --check
 
 - `cargo test -p assistant-platform-windows clean_control_cleanup`：5/5 passed。
 - `cargo test -p assistant-platform-windows`：216 passed / 8 ignored；binary 12/12；
-  supervisor binary 16/16；doctest 1/1。
+  supervisor binary 17/17；doctest 1/1。
 - `cargo test --workspace`：PASSED。
 - `cargo fmt --all --check`：PASSED。
 - `cargo clippy --all-targets -- -D warnings`：PASSED，仅既存 unknown-lint warning。
@@ -143,14 +143,14 @@ git diff --check
 - [x] 部分删除失败返回 `Fatal`，保留并报告剩余文件。
 - [x] crash-before-clean-shutdown 负测仍明确留给下一张卡。
 - [x] 公共 API/schema/ErrorCode、依赖、Excel/COM/Tool surface 零改动。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
 - `excel_save_helper_supervisor_recovery.rs` 增至 717 行，超过 600 行建议上限但低于
   900 行硬上限；新增逻辑与现有 recovery parser 紧耦合，本卡不拆分模块。
-- 本轮此前累计 shell 选择误填为 `bash`，均被 PreToolUse 重写；最终精确计数在 evidence
-  阶段由 rollout audit 固化，不在当前记录中臆报。
+- 本轮 rollout audit（活动快照）确认 shell 选择偏差为 **bash=22 / cmd=0 / missing=0**；
+  audit 后不再提交 bash 选择，且所有误填均被 PreToolUse 重写。
 
 ### 6. 新增长期记忆
 
@@ -164,7 +164,10 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待 Review 状态同步后回填。
+- implementation PR：#974，checks 22（21 success + 1 skipped），merge
+  `e61f62fb9bdd91e87af760fe4f3db28276a1eb0e`。
+- post-merge main CI：`47255590283` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
