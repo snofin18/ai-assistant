@@ -142,7 +142,7 @@ recovery 只有 matching Excel identity 才选择 `TerminateExcel`，identity �
 
 - 为让真实 supervisor binary test 调用已实现的 clean-control cleanup，write scope 增加
   `excel_save_helper_supervisor.rs` 的 test-only re-export；未改变 production 模块图。
-- 本轮 rollout audit 确认 shell 选择偏差为 **bash=6 / cmd=0 / missing=0**；所有误填均被
+- 本轮 rollout audit 确认 shell 选择偏差为 **bash=7 / cmd=0 / missing=0**；所有误填均被
   PreToolUse 重写，audit 后未再使用 bash。
 
 ### 6. 新增长期记忆
