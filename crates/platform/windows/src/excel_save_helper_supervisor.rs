@@ -464,7 +464,10 @@ fn supervisor_path_io_error(context: &str, path: &Path, error: &std::io::Error) 
 #[path = "excel_save_helper_supervisor_recovery.rs"]
 mod recovery;
 
-pub use recovery::{RecoveryAction, RecoveryProcessState, decide_recovery_action};
+pub use recovery::{
+    CleanControlExpectation, CleanControlObservation, RecoveryAction, RecoveryProcessState,
+    cleanup_clean_control_journals, decide_recovery_action,
+};
 
 #[cfg(test)]
 #[path = "excel_save_helper_supervisor_tests.rs"]
