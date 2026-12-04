@@ -62,6 +62,34 @@ fn recovery_journal() -> RecoveryJournal {
     }
 }
 
+fn clean_control_journal(phase: RecoveryPhase) -> RecoveryJournal {
+    RecoveryJournal {
+        request_id: "start".to_owned(),
+        task_id: 7,
+        session_id: 9,
+        helper_identity: RecoveryHelperIdentity {
+            process: process_identity(41, r"C:\helper\assistant-excel-save-helper.exe"),
+            pipe_nonce: "nonce-41".to_owned(),
+        },
+        excel_identity: None,
+        workbook_path: r"C:\work\book.xlsx".to_owned(),
+        phase,
+        created_at_utc: 100,
+        deadline_utc: 200,
+        result_summary: "accepted".to_owned(),
+    }
+}
+
+fn clean_control_expectation(helper: &ProcessIdentity) -> CleanControlExpectation<'_> {
+    CleanControlExpectation {
+        start_request_id: "start",
+        task_id: 7,
+        session_id: 9,
+        helper_identity: helper,
+        pipe_nonce: "nonce-41",
+    }
+}
+
 fn write_journal(root: &Path, index: usize, content: &[u8]) -> PlatformResult<()> {
     let path = root.join(format!("journal-{index}.json"));
     fs::write(&path, content)
@@ -210,13 +238,222 @@ fn test_recovery_journal_phase_specific_excel_identity() -> PlatformResult<()> {
 }
 
 #[test]
+fn test_clean_control_cleanup_removes_only_verified_early_journals() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let helper = process_identity(41, r"C:\helper\assistant-excel-save-helper.exe");
+    let expectation = clean_control_expectation(&helper);
+    for (index, phase) in [RecoveryPhase::Starting, RecoveryPhase::Open]
+        .into_iter()
+        .enumerate()
+    {
+        let journal = clean_control_journal(phase);
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        write_journal(&root.path, index, encoded.as_bytes())?;
+    }
+
+    let removed = cleanup_clean_control_journals(
+        &root.path,
+        100,
+        &expectation,
+        CleanControlObservation {
+            clean_response_observed: true,
+            helper_state: RecoveryProcessState::Missing,
+        },
+    )?;
+
+    assert_eq!(removed.len(), 2);
+    assert!(removed.iter().all(|path| !path.exists()));
+    assert!(root.path.is_dir());
+    Ok(())
+}
+
+#[test]
+fn test_clean_control_cleanup_requires_clean_response_and_helper_exit() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let helper = process_identity(41, r"C:\helper\assistant-excel-save-helper.exe");
+    let expectation = clean_control_expectation(&helper);
+    for (index, phase) in [RecoveryPhase::Starting, RecoveryPhase::Open]
+        .into_iter()
+        .enumerate()
+    {
+        let journal = clean_control_journal(phase);
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        write_journal(&root.path, index, encoded.as_bytes())?;
+    }
+
+    for observation in [
+        CleanControlObservation {
+            clean_response_observed: false,
+            helper_state: RecoveryProcessState::Missing,
+        },
+        CleanControlObservation {
+            clean_response_observed: true,
+            helper_state: RecoveryProcessState::Matching,
+        },
+    ] {
+        let Err(error) = cleanup_clean_control_journals(&root.path, 100, &expectation, observation)
+        else {
+            return Err(supervisor_invalid(
+                "unsafe clean-control cleanup unexpectedly succeeded",
+            ));
+        };
+        assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+        assert!(root.path.join("journal-0.json").is_file());
+        assert!(root.path.join("journal-1.json").is_file());
+    }
+    Ok(())
+}
+
+#[test]
+fn test_clean_control_cleanup_rejects_foreign_or_later_journals() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let helper = process_identity(41, r"C:\helper\assistant-excel-save-helper.exe");
+    let expectation = clean_control_expectation(&helper);
+    for (index, phase) in [RecoveryPhase::Starting, RecoveryPhase::Open]
+        .into_iter()
+        .enumerate()
+    {
+        let journal = clean_control_journal(phase);
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        write_journal(&root.path, index, encoded.as_bytes())?;
+    }
+    let mut foreign = clean_control_journal(RecoveryPhase::Open);
+    foreign.session_id = 10;
+    let foreign = encode_recovery_journal_for_tests(&foreign);
+    write_journal(&root.path, 2, foreign.as_bytes())?;
+
+    let observation = CleanControlObservation {
+        clean_response_observed: true,
+        helper_state: RecoveryProcessState::Missing,
+    };
+    let Err(error) = cleanup_clean_control_journals(&root.path, 100, &expectation, observation)
+    else {
+        return Err(supervisor_invalid(
+            "foreign clean-control journal unexpectedly passed",
+        ));
+    };
+    assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+    assert!(root.path.join("journal-0.json").is_file());
+    assert!(root.path.join("journal-1.json").is_file());
+    assert!(root.path.join("journal-2.json").is_file());
+
+    write_journal(&root.path, 2, b"")?;
+    fs::remove_file(root.path.join("journal-0.json")).map_err(|error| {
+        supervisor_path_io_error(
+            "remove early journal before later-phase test",
+            &root.path.join("journal-0.json"),
+            &error,
+        )
+    })?;
+    let later = recovery_journal();
+    let later = encode_recovery_journal_for_tests(&later);
+    write_journal(&root.path, 2, later.as_bytes())?;
+    let Err(error) = cleanup_clean_control_journals(&root.path, 100, &expectation, observation)
+    else {
+        return Err(supervisor_invalid(
+            "later clean-control journal unexpectedly passed",
+        ));
+    };
+    assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+    assert!(root.path.join("journal-1.json").is_file());
+    assert!(root.path.join("journal-2.json").is_file());
+    Ok(())
+}
+
+#[test]
+fn test_clean_control_cleanup_reports_partial_deletion() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let helper = process_identity(41, r"C:\helper\assistant-excel-save-helper.exe");
+    let expectation = clean_control_expectation(&helper);
+    for (index, phase) in [RecoveryPhase::Starting, RecoveryPhase::Open]
+        .into_iter()
+        .enumerate()
+    {
+        let journal = clean_control_journal(phase);
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        write_journal(&root.path, index, encoded.as_bytes())?;
+    }
+    let first = root.path.join("journal-0.json");
+    let second = root.path.join("journal-1.json");
+
+    let Err(error) = cleanup_clean_control_journals_with_remover(
+        &root.path,
+        100,
+        &expectation,
+        CleanControlObservation {
+            clean_response_observed: true,
+            helper_state: RecoveryProcessState::Missing,
+        },
+        |path| {
+            if path.ends_with("journal-0.json") {
+                fs::remove_file(path)
+            } else {
+                Err(std::io::Error::other("injected cleanup failure"))
+            }
+        },
+    ) else {
+        return Err(supervisor_invalid(
+            "partial clean-control cleanup unexpectedly succeeded",
+        ));
+    };
+
+    assert_eq!(error.code(), ErrorCode::Fatal);
+    assert!(!first.exists());
+    assert!(second.is_file());
+    assert!(
+        error
+            .to_string()
+            .contains("clean-control journal cleanup was partial")
+    );
+    assert!(error.to_string().contains("journal-0.json"));
+    assert!(error.to_string().contains("journal-1.json"));
+    Ok(())
+}
+
+#[test]
+fn test_clean_control_cleanup_rejects_early_excel_identity() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let helper = process_identity(41, r"C:\helper\assistant-excel-save-helper.exe");
+    let expectation = clean_control_expectation(&helper);
+    for (index, phase) in [RecoveryPhase::Starting, RecoveryPhase::Open]
+        .into_iter()
+        .enumerate()
+    {
+        let mut journal = clean_control_journal(phase);
+        if phase == RecoveryPhase::Open {
+            journal.excel_identity = Some(process_identity(43, r"C:\Office\EXCEL.EXE"));
+        }
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        write_journal(&root.path, index, encoded.as_bytes())?;
+    }
+
+    let Err(error) = cleanup_clean_control_journals(
+        &root.path,
+        100,
+        &expectation,
+        CleanControlObservation {
+            clean_response_observed: true,
+            helper_state: RecoveryProcessState::Missing,
+        },
+    ) else {
+        return Err(supervisor_invalid(
+            "early journal with Excel identity unexpectedly passed cleanup",
+        ));
+    };
+    assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+    assert!(root.path.join("journal-0.json").is_file());
+    assert!(root.path.join("journal-1.json").is_file());
+    Ok(())
+}
+
+#[test]
 fn test_recovery_journal_root_is_hard_bounded() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let encoded = encode_recovery_journal_for_tests(&recovery_journal());
     for index in 0..=MAX_RECOVERY_JOURNALS {
         write_journal(&root.path, index, encoded.as_bytes())?;
     }
-    let Err(error) = load_recovery_journals(&root.path, 100) else {
+    let Err(error) = load_recovery_journal_files(&root.path, 100) else {
         return Err(supervisor_invalid(
             "journal root above its fixed bound unexpectedly passed",
         ));
