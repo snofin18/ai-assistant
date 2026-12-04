@@ -1,6 +1,6 @@
 # TASK-437 Excel recovery identity-matched termination executor
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / test-only recovery termination
 
 ---
@@ -136,13 +136,15 @@ git diff --check
 - [x] stale identity 与 helper-live decision 不终止目标。
 - [x] 测试子进程所有路径均 kill/reap，无线程或进程泄漏。
 - [x] 公共 API/schema/ErrorCode、依赖、Excel/COM/Tool surface 零改动。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
 - integration-test crate 继承 workspace `unsafe_code=deny`，因此没有直接调用 Windows FFI；
   改为固定、无用户拼接的 PowerShell/.NET Process harness。身份读取与 Kill 使用同一个
   Process 对象，未放宽 lint，也未新增 production 依赖。
+- 本轮 rollout audit 确认 shell 选择偏差为 **bash=8 / cmd=0 / missing=0**；所有误填均被
+  PreToolUse 重写，audit 后未再使用 bash。
 
 ### 6. 新增长期记忆
 
@@ -155,7 +157,10 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待 Review 状态同步后回填。
+- implementation PR：#981，checks 22（21 success + 1 skipped），merge
+  `c369d6c3fd71a949d6112fd60fb7368df69c9a7e`。
+- post-merge main CI：`47290102959` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
