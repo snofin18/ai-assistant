@@ -149,8 +149,8 @@ git diff --check
 
 - `excel_save_helper_supervisor_recovery.rs` 增至 717 行，超过 600 行建议上限但低于
   900 行硬上限；新增逻辑与现有 recovery parser 紧耦合，本卡不拆分模块。
-- 本轮 rollout audit（活动快照）确认 shell 选择偏差为 **bash=22 / cmd=0 / missing=0**；
-  audit 后不再提交 bash 选择，且所有误填均被 PreToolUse 重写。
+- 本轮最终 rollout audit 确认 shell 选择偏差为 **bash=26 / cmd=0 / missing=0**；
+  所有误填均被 PreToolUse 重写；最终 audit 后不再提交 bash 选择。
 
 ### 6. 新增长期记忆
 
