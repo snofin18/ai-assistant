@@ -1,6 +1,6 @@
 # TASK-436 Excel helper crash-before-clean-shutdown negative test
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / test-only helper crash recovery
 
 ---
@@ -136,12 +136,14 @@ recovery 只有 matching Excel identity 才选择 `TerminateExcel`，identity �
 - [x] matching Excel identity 选择 `TerminateExcel`，缺失 identity 选择 `Incident`。
 - [x] 未启动真实 Excel/COM，未接 production surface。
 - [x] 公共 API/schema/ErrorCode、依赖、ToolBus/tools.json/rollback/assembly 零改动。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
 - 为让真实 supervisor binary test 调用已实现的 clean-control cleanup，write scope 增加
   `excel_save_helper_supervisor.rs` 的 test-only re-export；未改变 production 模块图。
+- 本轮 rollout audit 确认 shell 选择偏差为 **bash=6 / cmd=0 / missing=0**；所有误填均被
+  PreToolUse 重写，audit 后未再使用 bash。
 
 ### 6. 新增长期记忆
 
@@ -154,7 +156,10 @@ recovery 只有 matching Excel identity 才选择 `TerminateExcel`，identity �
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待 Review 状态同步后回填。
+- implementation PR：#978，checks 22（21 success + 1 skipped），merge
+  `8abed944efcb6c8bf92aab5ea896a297d30b070b`。
+- post-merge main CI：`47275901607` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
