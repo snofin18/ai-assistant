@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ mod supervisor;
 use supervisor::{
     CleanControlExpectation, CleanControlObservation, HelperLaunchRequest, ProcessIdentity,
     RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals, decide_recovery_action,
-    launch_helper,
+    launch_helper, terminate_recovery_excel,
 };
 
 const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
@@ -43,6 +43,166 @@ static NEXT_JOURNAL_ROOT: AtomicU64 = AtomicU64::new(1);
 
 struct TestJournalRoot {
     path: PathBuf,
+}
+
+struct ControlledProcess {
+    child: Option<Child>,
+    identity: ProcessIdentity,
+}
+
+impl ControlledProcess {
+    fn spawn() -> PlatformResult<Self> {
+        let mut child = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 60",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| {
+                supervisor::supervisor_io_error("spawn controlled process", 0, &error)
+            })?;
+        let process_id = child.id();
+        let deadline = Instant::now() + IDENTITY_TIMEOUT;
+        loop {
+            match probe_process_identity(process_id) {
+                Ok(Some(identity)) => {
+                    return Ok(Self {
+                        child: Some(child),
+                        identity,
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if let Err(cleanup_error) = terminate_controlled_process(&mut child, process_id)
+                    {
+                        return Err(supervisor::supervisor_invalid(format!(
+                            "{error}; controlled-process cleanup also failed: {cleanup_error}"
+                        )));
+                    }
+                    return Err(error);
+                }
+            }
+            if Instant::now() >= deadline {
+                if let Err(cleanup_error) = terminate_controlled_process(&mut child, process_id) {
+                    return Err(supervisor::supervisor_invalid(format!(
+                        "controlled process identity deadline expired; cleanup also failed: {cleanup_error}"
+                    )));
+                }
+                return Err(supervisor::supervisor_invalid(
+                    "controlled process identity was not observable before its deadline",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_for_exit(&mut self, timeout: Duration) -> PlatformResult<ExitStatus> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| supervisor::supervisor_invalid("controlled process already reaped"))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().map_err(|error| {
+                supervisor::supervisor_io_error(
+                    "poll controlled process exit",
+                    self.identity.process_id,
+                    &error,
+                )
+            })? {
+                self.child.take();
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return Err(supervisor::supervisor_invalid(
+                    "controlled process did not exit before its deadline",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn is_running(&mut self) -> PlatformResult<bool> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| supervisor::supervisor_invalid("controlled process already reaped"))?;
+        child
+            .try_wait()
+            .map(|status| status.is_none())
+            .map_err(|error| {
+                supervisor::supervisor_io_error(
+                    "poll controlled process state",
+                    self.identity.process_id,
+                    &error,
+                )
+            })
+    }
+
+    fn terminate(&mut self) -> PlatformResult<ExitStatus> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| supervisor::supervisor_invalid("controlled process already reaped"))?;
+        let status = terminate_controlled_process(child, self.identity.process_id)?;
+        self.child.take();
+        Ok(status)
+    }
+}
+
+impl Drop for ControlledProcess {
+    fn drop(&mut self) {
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        if terminate_controlled_process(child, self.identity.process_id).is_err() {
+            // Test cleanup remains best effort after assertions complete.
+        }
+    }
+}
+
+fn terminate_controlled_process(child: &mut Child, process_id: u32) -> PlatformResult<ExitStatus> {
+    if let Some(status) = child.try_wait().map_err(|error| {
+        supervisor::supervisor_io_error(
+            "poll controlled process before termination",
+            process_id,
+            &error,
+        )
+    })? {
+        return Ok(status);
+    }
+    let taskkill_status = Command::new("taskkill.exe")
+        .args(["/PID", &process_id.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| {
+            supervisor::supervisor_io_error(
+                "start controlled process-tree termination",
+                process_id,
+                &error,
+            )
+        })?;
+    let deadline = Instant::now() + IDENTITY_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|error| {
+            supervisor::supervisor_io_error("reap controlled process tree", process_id, &error)
+        })? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(supervisor::supervisor_invalid(format!(
+                "controlled process-tree reap exceeded its deadline; taskkill={taskkill_status}"
+            )));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 impl TestJournalRoot {
@@ -422,6 +582,65 @@ fn test_supervisor_crash_before_clean_shutdown_retains_early_journals() -> Platf
         RecoveryAction::Incident
     );
     Ok(())
+}
+
+#[test]
+fn test_recovery_termination_executes_only_identity_matched_process() -> PlatformResult<()> {
+    let mut process = ControlledProcess::spawn()?;
+    let process_id = process.identity.process_id;
+    terminate_recovery_excel(
+        &process.identity,
+        RecoveryProcessState::Missing,
+        RecoveryProcessState::Matching,
+    )?;
+    let status = process.wait_for_exit(IDENTITY_TIMEOUT)?;
+    assert!(
+        !status.success(),
+        "identity-matched controlled process unexpectedly exited cleanly"
+    );
+    assert_process_gone(process_id)
+}
+
+#[test]
+fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> PlatformResult<()> {
+    let mut process = ControlledProcess::spawn()?;
+    let process_id = process.identity.process_id;
+    let mut stale_identity = process.identity.clone();
+    stale_identity.start_time_100ns = stale_identity.start_time_100ns.saturating_add(1);
+
+    let Err(stale_error) = terminate_recovery_excel(
+        &stale_identity,
+        RecoveryProcessState::Missing,
+        RecoveryProcessState::Matching,
+    ) else {
+        return Err(supervisor::supervisor_invalid(
+            "stale recovery identity unexpectedly terminated the process",
+        ));
+    };
+    assert_eq!(stale_error.code(), assistant_platform_api::ErrorCode::Fatal);
+    assert!(process.is_running()?);
+
+    let Err(live_error) = terminate_recovery_excel(
+        &process.identity,
+        RecoveryProcessState::Matching,
+        RecoveryProcessState::Matching,
+    ) else {
+        return Err(supervisor::supervisor_invalid(
+            "live-helper recovery decision unexpectedly terminated Excel",
+        ));
+    };
+    assert_eq!(
+        live_error.code(),
+        assistant_platform_api::ErrorCode::ToolInvalidArgs
+    );
+    assert!(process.is_running()?);
+
+    let status = process.terminate()?;
+    assert!(
+        !status.success(),
+        "controlled process cleanup unexpectedly reported a clean exit"
+    );
+    assert_process_gone(process_id)
 }
 
 #[test]

@@ -224,6 +224,125 @@ impl Drop for SupervisedHelper {
     }
 }
 
+/// Terminate a recovery-owned Excel process only after identity revalidation.
+///
+/// The recovery decision must be `TerminateExcel` (helper missing and Excel
+/// matching). On Windows the implementation opens one process handle with
+/// query, terminate, and synchronize access, reads creation time and image path
+/// from that same handle, rejects any drift, then terminates and waits for the
+/// object to signal. This function has an intentional termination side effect
+/// and is not idempotent after a successful call.
+///
+/// # Errors
+/// Returns `ToolInvalidArgs` for any non-termination recovery decision and
+/// `Fatal` for access, identity, termination, or bounded-wait failures.
+pub fn terminate_recovery_excel(
+    expected: &ProcessIdentity,
+    helper_state: RecoveryProcessState,
+    excel_state: RecoveryProcessState,
+) -> PlatformResult<()> {
+    if decide_recovery_action(helper_state, Some(excel_state)) != RecoveryAction::TerminateExcel {
+        return Err(supervisor_invalid(
+            "recovery termination requires a missing helper and matching Excel identity",
+        ));
+    }
+    expected.validate("Excel")?;
+    #[cfg(windows)]
+    {
+        terminate_identity_matched_windows_process(expected)
+    }
+    #[cfg(not(windows))]
+    {
+        Err(PlatformError::new(
+            ErrorCode::CapabilityMissing,
+            "recovery process termination is available only on Windows",
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn terminate_identity_matched_windows_process(expected: &ProcessIdentity) -> PlatformResult<()> {
+    const PID_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PID";
+    const START_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_START";
+    const PATH_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PATH";
+    const MAX_DIAGNOSTIC_BYTES: usize = 8_192;
+    let script = r"
+$ErrorActionPreference = 'Stop'
+try {
+    $pidValue = [uint32]$env:ASSISTANT_RECOVERY_EXCEL_PID
+    $expectedStart = [uint64]$env:ASSISTANT_RECOVERY_EXCEL_START
+    $expectedPath = $env:ASSISTANT_RECOVERY_EXCEL_PATH
+    $process = [System.Diagnostics.Process]::GetProcessById([int]$pidValue)
+    $actualStart = [uint64]$process.StartTime.ToFileTimeUtc()
+    $actualPath = $process.MainModule.FileName
+    if ($actualStart -ne $expectedStart) {
+        [Console]::Error.WriteLine('recovery process creation time changed')
+        exit 21
+    }
+    if (-not [string]::Equals($actualPath, $expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        [Console]::Error.WriteLine('recovery process executable path changed')
+        exit 22
+    }
+    $process.Kill()
+    if (-not $process.WaitForExit(5000)) {
+        [Console]::Error.WriteLine('recovery process did not exit within 5000 ms')
+        exit 23
+    }
+    exit 0
+}
+catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 20
+}
+";
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env(PID_ENVIRONMENT, expected.process_id.to_string())
+        .env(START_ENVIRONMENT, expected.start_time_100ns.to_string())
+        .env(PATH_ENVIRONMENT, &expected.executable_path)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| {
+            supervisor_io_error(
+                "start identity-matched recovery termination",
+                expected.process_id,
+                &error,
+            )
+        })?;
+    if output.stdout.len().saturating_add(output.stderr.len()) > MAX_DIAGNOSTIC_BYTES {
+        return Err(PlatformError::new(
+            ErrorCode::Fatal,
+            "recovery termination diagnostics exceeded their fixed bound",
+        ));
+    }
+    match output.status.code() {
+        Some(0) => Ok(()),
+        Some(21 | 22) => Err(PlatformError::new(
+            ErrorCode::Fatal,
+            format!(
+                "recovery Excel identity changed before termination for pid {}: {}",
+                expected.process_id,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        )),
+        Some(23) => Err(PlatformError::new(
+            ErrorCode::TargetUnresponsive,
+            format!(
+                "recovery Excel did not terminate within 5000 ms: pid={}",
+                expected.process_id
+            ),
+        )),
+        status => Err(PlatformError::new(
+            ErrorCode::Fatal,
+            format!(
+                "identity-matched recovery termination failed for pid {} with status {status:?}: {}",
+                expected.process_id,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        )),
+    }
+}
+
 /// Launch one helper and capture its complete identity within the request deadline.
 ///
 /// The probe is injected so tests can use a bounded production identity query
