@@ -6,8 +6,10 @@
 
 #![cfg(windows)]
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,15 +31,47 @@ mod cdp {
 mod supervisor;
 
 use supervisor::{
-    HelperLaunchRequest, ProcessIdentity, RecoveryAction, RecoveryProcessState,
-    decide_recovery_action, launch_helper,
+    CleanControlExpectation, CleanControlObservation, HelperLaunchRequest, ProcessIdentity,
+    RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals, decide_recovery_action,
+    launch_helper,
 };
 
 const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
 const TOKEN_ENVIRONMENT: &str = "TASK425_HELPER_TOKEN";
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
+static NEXT_JOURNAL_ROOT: AtomicU64 = AtomicU64::new(1);
 
-fn helper_request(pipe_name: &str, timeout: Duration) -> PlatformResult<HelperLaunchRequest> {
+struct TestJournalRoot {
+    path: PathBuf,
+}
+
+impl TestJournalRoot {
+    fn new() -> PlatformResult<Self> {
+        let sequence = NEXT_JOURNAL_ROOT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "assistant-task436-helper-journal-{}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).map_err(|error| {
+            supervisor::supervisor_io_error("create test journal root", 0, &error)
+        })?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TestJournalRoot {
+    fn drop(&mut self) {
+        if fs::remove_dir_all(&self.path).is_err() {
+            // Test cleanup remains best effort after assertions complete.
+        }
+    }
+}
+
+fn helper_request(
+    pipe_name: &str,
+    timeout: Duration,
+    journal_root: &Path,
+) -> PlatformResult<HelperLaunchRequest> {
     let host_image = std::env::current_exe()
         .map_err(|error| supervisor::supervisor_io_error("locate Host image", 0, &error))?;
     HelperLaunchRequest::new(
@@ -45,7 +79,7 @@ fn helper_request(pipe_name: &str, timeout: Duration) -> PlatformResult<HelperLa
         pipe_name.to_owned(),
         TOKEN_ENVIRONMENT.to_owned(),
         host_image,
-        std::env::temp_dir(),
+        journal_root.to_path_buf(),
         timeout,
     )
 }
@@ -185,6 +219,33 @@ fn send_control(
     Ok(response)
 }
 
+fn unix_time_seconds() -> PlatformResult<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|error| supervisor::supervisor_invalid(format!("system clock failed: {error}")))
+}
+
+fn journal_file_names(root: &Path) -> PlatformResult<Vec<String>> {
+    let entries = fs::read_dir(root)
+        .map_err(|error| supervisor::supervisor_io_error("read helper journal root", 0, &error))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            supervisor::supervisor_io_error("read helper journal entry", 0, &error)
+        })?;
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
     let deadline = Instant::now() + IDENTITY_TIMEOUT;
     loop {
@@ -204,7 +265,8 @@ fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
 fn test_supervisor_launches_identity_bound_helper_and_completes_handshake() -> PlatformResult<()> {
     let (session, pipe_name) = new_session()?;
     let token = session;
-    let request = helper_request(&pipe_name, Duration::from_secs(5))?;
+    let journal_root = TestJournalRoot::new()?;
+    let request = helper_request(&pipe_name, Duration::from_secs(5), &journal_root.path)?;
     let mut helper = launch_helper(&request, &token, probe_process_identity)?;
     let process_id = helper.identity().process_id;
     assert!(process_id > 0);
@@ -250,7 +312,8 @@ fn test_supervisor_launches_identity_bound_helper_and_completes_handshake() -> P
 #[test]
 fn test_supervisor_observes_bounded_helper_timeout_and_reaps() -> PlatformResult<()> {
     let (session, pipe_name) = new_session()?;
-    let request = helper_request(&pipe_name, Duration::from_secs(2))?;
+    let journal_root = TestJournalRoot::new()?;
+    let request = helper_request(&pipe_name, Duration::from_secs(2), &journal_root.path)?;
     let mut helper = launch_helper(&request, &session, probe_process_identity)?;
     let process_id = helper.identity().process_id;
     let status = helper.wait_for_exit(IDENTITY_TIMEOUT)?;
@@ -261,7 +324,8 @@ fn test_supervisor_observes_bounded_helper_timeout_and_reaps() -> PlatformResult
 #[test]
 fn test_supervisor_explicit_termination_leaves_no_helper_process() -> PlatformResult<()> {
     let (session, pipe_name) = new_session()?;
-    let request = helper_request(&pipe_name, Duration::from_secs(30))?;
+    let journal_root = TestJournalRoot::new()?;
+    let request = helper_request(&pipe_name, Duration::from_secs(30), &journal_root.path)?;
     let mut helper = launch_helper(&request, &session, probe_process_identity)?;
     let process_id = helper.identity().process_id;
     let status = helper.terminate()?;
@@ -270,6 +334,94 @@ fn test_supervisor_explicit_termination_leaves_no_helper_process() -> PlatformRe
         "terminated helper unexpectedly succeeded"
     );
     assert_process_gone(process_id)
+}
+
+#[test]
+fn test_supervisor_crash_before_clean_shutdown_retains_early_journals() -> PlatformResult<()> {
+    let (session, pipe_name) = new_session()?;
+    let journal_root = TestJournalRoot::new()?;
+    let request = helper_request(&pipe_name, Duration::from_secs(30), &journal_root.path)?;
+    let mut helper = launch_helper(&request, &session, probe_process_identity)?;
+    let helper_identity = helper.identity().clone();
+    let process_id = helper.identity().process_id;
+    let (mut transport, _hello) = connect_and_handshake(&pipe_name, &session)
+        .map_err(|error| supervisor::supervisor_invalid(format!("handshake failed: {error}")))?;
+
+    let start = control_request("start_session", "start", &helper_identity, &pipe_name).map_err(
+        |error| supervisor::supervisor_invalid(format!("start request failed: {error}")),
+    )?;
+    let response = send_control(&mut transport, &start).map_err(|error| {
+        supervisor::supervisor_invalid(format!("start response failed: {error}"))
+    })?;
+    assert_eq!(
+        response
+            .payload
+            .as_value()
+            .get("operation")
+            .and_then(|value| value.as_str()),
+        Some("accepted")
+    );
+
+    let journals_before = journal_file_names(&journal_root.path)?;
+    assert_eq!(journals_before.len(), 2);
+    assert!(
+        journals_before
+            .iter()
+            .any(|name| name.contains("-starting-"))
+    );
+    assert!(journals_before.iter().any(|name| name.contains("-open-")));
+    assert!(
+        !journals_before
+            .iter()
+            .any(|name| name.contains("-terminal-"))
+    );
+
+    let status = helper.terminate()?;
+    assert!(
+        !status.success(),
+        "crash simulation unexpectedly reported clean helper exit"
+    );
+    assert_process_gone(process_id)?;
+    assert_eq!(journal_file_names(&journal_root.path)?, journals_before);
+
+    let expectation = CleanControlExpectation {
+        start_request_id: "start",
+        task_id: 7,
+        session_id: 9,
+        helper_identity: &helper_identity,
+        pipe_nonce: &pipe_name,
+    };
+    let Err(error) = cleanup_clean_control_journals(
+        &journal_root.path,
+        unix_time_seconds()?,
+        &expectation,
+        CleanControlObservation {
+            clean_response_observed: false,
+            helper_state: RecoveryProcessState::Missing,
+        },
+    ) else {
+        return Err(supervisor::supervisor_invalid(
+            "crash journal was unexpectedly cleaned without control_closed",
+        ));
+    };
+    assert_eq!(
+        error.code(),
+        assistant_platform_api::ErrorCode::ToolInvalidArgs
+    );
+    assert_eq!(journal_file_names(&journal_root.path)?, journals_before);
+
+    assert_eq!(
+        decide_recovery_action(
+            RecoveryProcessState::Missing,
+            Some(RecoveryProcessState::Matching)
+        ),
+        RecoveryAction::TerminateExcel
+    );
+    assert_eq!(
+        decide_recovery_action(RecoveryProcessState::Missing, None),
+        RecoveryAction::Incident
+    );
+    Ok(())
 }
 
 #[test]

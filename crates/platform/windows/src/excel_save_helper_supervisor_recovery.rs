@@ -197,19 +197,19 @@ pub(super) struct RecoveryJournalFile {
 
 /// Complete identity that a clean control-only shutdown must match.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CleanControlExpectation<'value> {
-    pub(super) start_request_id: &'value str,
-    pub(super) task_id: u64,
-    pub(super) session_id: u64,
-    pub(super) helper_identity: &'value ProcessIdentity,
-    pub(super) pipe_nonce: &'value str,
+pub struct CleanControlExpectation<'value> {
+    pub start_request_id: &'value str,
+    pub task_id: u64,
+    pub session_id: u64,
+    pub helper_identity: &'value ProcessIdentity,
+    pub pipe_nonce: &'value str,
 }
 
 /// Observations required before early journal deletion is considered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct CleanControlObservation {
-    pub(super) clean_response_observed: bool,
-    pub(super) helper_state: RecoveryProcessState,
+pub struct CleanControlObservation {
+    pub clean_response_observed: bool,
+    pub helper_state: RecoveryProcessState,
 }
 
 /// Remove exactly two matching early journals after a validated clean close.
@@ -222,7 +222,7 @@ pub(super) struct CleanControlObservation {
 /// Returns `ToolInvalidArgs` when the clean response is absent, the helper is
 /// not fully exited, or any journal identity/shape drifts. Returns `Fatal` when
 /// deletion is partial or a removed file remains observable.
-pub(super) fn cleanup_clean_control_journals(
+pub fn cleanup_clean_control_journals(
     root: &Path,
     now_utc: u64,
     expectation: &CleanControlExpectation<'_>,
