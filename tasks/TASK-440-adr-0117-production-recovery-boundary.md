@@ -1,6 +1,6 @@
 # TASK-440 ADR-0117 production recovery boundary
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / production recovery contract
 
 ---
@@ -124,11 +124,13 @@ git diff --check
 - [x] `RecoveryProvider` 应用中立，Host 不直接调用平台 API 或 shell。
 - [x] task-end、startup、shutdown 顺序和失败保留规则可执行、可测试。
 - [x] production ToolBus、`tools.json`、rollback 与 assembly 继续关闭。
-- [ ] 全部文档门禁、PR/CI/merge/main CI 证据完成。
+- [x] 全部文档门禁、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
-- 无。
+- 当前 turn rollout 的 shell 选择仍需独立收口：截至证据写入时
+  `bash=33 / cmd=0 / missing=0`；误填的 Bash 调用均由 ADR-0100
+  PreToolUse hook 改写为 Windows PowerShell，未落到 WSL/bash。该事实不冒充为已解决。
 
 ### 6. 新增长期记忆
 
@@ -141,7 +143,10 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR：待创建；创建后由 CI 与合并记录补齐。
+- implementation PR：#988，checks 11/11 success，merge
+  `68e4586d37f95e3ea3f2773c7b98c02169a0eb17`。
+- post-merge main CI：`47752238408` success（10 success + 1 skipped）。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
