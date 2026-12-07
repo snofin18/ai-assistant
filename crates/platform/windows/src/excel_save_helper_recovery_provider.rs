@@ -642,6 +642,13 @@ fn validate_request_timeout(request: &RecoveryRequest) -> PlatformResult<()> {
 }
 
 fn canonicalize_recovery_root(root: &Path) -> PlatformResult<PathBuf> {
+    let input_metadata = fs::symlink_metadata(root)
+        .map_err(|error| recovery_io_error("inspect recovery journal root", root, &error))?;
+    if is_reparse_metadata(&input_metadata) {
+        return Err(recovery_verify_error(
+            "recovery journal root must not be a reparse point",
+        ));
+    }
     let canonical = fs::canonicalize(root)
         .map_err(|error| recovery_io_error("canonicalize recovery journal root", root, &error))?;
     if !canonical.is_dir() {
@@ -651,14 +658,10 @@ fn canonicalize_recovery_root(root: &Path) -> PlatformResult<PathBuf> {
     }
     let metadata = fs::symlink_metadata(&canonical)
         .map_err(|error| recovery_io_error("inspect recovery journal root", &canonical, &error))?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(recovery_verify_error(
-                "recovery journal root must not be a reparse point",
-            ));
-        }
+    if is_reparse_metadata(&metadata) {
+        return Err(recovery_verify_error(
+            "recovery journal root must not be a reparse point",
+        ));
     }
     let canonical_text = canonical.to_string_lossy();
     if canonical_text.starts_with(r"\\?\UNC\") {
@@ -670,12 +673,22 @@ fn canonicalize_recovery_root(root: &Path) -> PlatformResult<PathBuf> {
         .strip_prefix(r"\\?\")
         .map_or_else(|| canonical.clone(), PathBuf::from);
     ensure_local_drive(&canonical)?;
-    if normalize_path(root) != normalize_path(&canonical) {
-        return Err(recovery_verify_error(
-            "recovery journal root must already be canonical",
-        ));
-    }
     Ok(canonical)
+}
+
+fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn normalize_path(path: &Path) -> String {
