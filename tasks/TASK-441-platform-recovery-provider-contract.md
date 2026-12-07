@@ -1,6 +1,6 @@
 # TASK-441 platform recovery provider contract
 
-- 状态：**Ready**
+- 状态：**Review**
 - 阶段：Stage 2 Excel T2.2 / platform recovery contract
 
 ---
@@ -98,15 +98,37 @@ platform-api 无平台依赖，Windows provider 与 Host wiring 仍未实现。
 
 ### 2. 实际修改
 
-- ADR-0117 Accepted 后待实现。
+- 新增 `RecoveryProvider` trait、`RecoveryMode`、bounded `RecoveryRequest` /
+  `RecoveryReceipt`、journal receipt、issue 与 action 类型。
+- constructor 直接校验 absolute journal root、request/task/session id、timeout、
+  8-family 上限、duplicate journal、identity/action 与 remaining-file 一致性。
+- 新增 6 个纯 Rust contract tests；test-local fake provider 通过 trait 泛型调用。
+- platform-api README 与 traits/lib public re-export 同步。
 
 ### 3. 验收记录
 
-- 待实现后填写。
+- `cargo test -p assistant-platform-api --test recovery_contract`：6 passed。
+- `cargo test -p assistant-platform-api`：全绿（unit 5、integration 55、doctest 1）。
+- `cargo clippy -p assistant-platform-api --all-targets -- -D warnings`：exit 0
+  （仅有 workspace 既有 `clippy::assert_is_empty` unknown-lint warning）。
+- `cargo llvm-cov -p assistant-platform-api --tests --fail-under-lines 75`：
+  line coverage **95.86%**（1330 lines / 55 missed）；`traits/recovery.rs` 100%。
+- `cargo clippy --all-targets -- -D warnings`：exit 0。
+- `cargo test --workspace`：exit 0（全部 unit/integration/doctest 通过）。
+- `cargo test -p assistant-core arch::`：10 passed。
+- `cargo deny check`：advisories / bans / licenses / sources ok。
+- `verify-schemas`、`codegen --check`、`check-comments`、`card-check`、`docscan`、
+  `hygiene`、`refscan`、`adr-index`、`memory-counts`、`check-ledger`、fmt、diff：
+  PASSED（仅既有 warning 基线）。
 
 ### 4. DoD 核对
 
-- [ ] 待实现后填写。
+- [x] `RecoveryProvider`、request/receipt 与 issue/action 类型进入 platform-api public surface。
+- [x] request/receipt 的 bounds、absolute root、identity/retention 和 ErrorCode 映射有正负测试。
+- [x] test-local fake provider 证明 trait 可被泛型调用且返回结构化 receipt。
+- [x] `assistant-platform-api` fmt/test/clippy/coverage 与 workspace/docs/governance 门禁全绿。
+- [x] Windows adapter、Host、ToolBus、`tools.json`、rollback、assembly 与 Excel/COM 零改动。
+- [ ] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -114,7 +136,7 @@ platform-api 无平台依赖，Windows provider 与 Host wiring 仍未实现。
 
 ### 6. 新增长期记忆
 
-- 待实现后确认。
+- 无新增；public contract 已由 ADR-0117 Accepted 与本卡 README/记录承载。
 
 ### 7. 遗留问题与下一步
 

@@ -2,6 +2,8 @@
 //!
 //! 职责：给 `core` / `Host` 提供**与平台无关**的类型与 trait，使上层代码永远不需要
 //! `use windows::…` / `use objc2::…`。平台实现住在 `crates/platform/<os>`（TASK-017 起）。
+//! 本 crate 同时定义 `PlatformService` / `WindowProvider` / `UiAutomationProvider` /
+//! `RecoveryProvider` 等 trait 形状。
 //!
 //! ## 边界（不做什么）
 //! - 不实现任何平台（Win32 / UIA / AT-SPI / CDP 都不在这里）
@@ -69,8 +71,10 @@ pub use target::{
 };
 pub use traits::{
     CaptureOptions, DisplayInfo, ElementBounds, ElementQuery, ElementState, FingerprintScope,
-    FocusPolicy, ImageBlobSink, ImageRef, KeyChord, KeyModifier, KeyTarget, PlatformService,
-    PointerAction, ScrollTarget, Selection, SelectorChain, SessionState, TextEditOp, Timeout,
+    FocusPolicy, ImageBlobSink, ImageRef, KeyChord, KeyModifier, KeyTarget,
+    MAX_RECOVERY_JOURNAL_FAMILIES, PlatformService, PointerAction, RecoveryAction, RecoveryIssue,
+    RecoveryJournalPhase, RecoveryJournalReceipt, RecoveryMode, RecoveryProvider, RecoveryReceipt,
+    RecoveryRequest, ScrollTarget, Selection, SelectorChain, SessionState, TextEditOp, Timeout,
     TreeOptions, TreeSnapshot, UiAutomationProvider, WindowFilter, WindowInfo, WindowProvider,
     WindowState,
 };
