@@ -1,6 +1,6 @@
 # TASK-438 Excel recovery process-tree termination
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / test-only recovery tree termination
 
 ---
@@ -133,7 +133,7 @@ git diff --check
 - [x] stale identity 与 helper-live 路径下根和子进程都保持运行。
 - [x] taskkill/WaitForExit 有界，失败路径显式报错。
 - [x] 公共 API/schema/ErrorCode、依赖、Excel/COM/Tool surface 零改动。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -151,7 +151,11 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待 Review 状态同步后回填。
+- implementation PR：#984，checks 22（21 success + 1 skipped；Windows helper identity
+  flake 经失败 job 重跑后通过），merge
+  `950bbb8be346cc3b2f84f306e22d2a0f6276c770`。
+- post-merge main CI：`47736916059` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
