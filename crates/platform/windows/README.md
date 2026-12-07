@@ -164,7 +164,7 @@
   does not connect to production Host runtime, task-end caller, COM save, `ToolBus`,
   `tools.json`, rollback, or assembly.
 - **Excel save-helper local-control loop is now real-process test-only** (TASK-434 /
-  TASK-435 / TASK-436 / TASK-437 / ADR-0115 / ADR-0116): the binary negotiates the local-control capability, captures
+  TASK-435 / TASK-436 / TASK-437 / TASK-438 / ADR-0115 / ADR-0116): the binary negotiates the local-control capability, captures
   its own complete identity, and serves `start_session -> heartbeat -> shutdown`.
   A permitted control-only shutdown returns a correlated `control_closed` response,
   retains starting/open journal, and exits successfully without publishing `terminal`.
@@ -174,8 +174,9 @@
   A real crash-before-clean-shutdown test now verifies that early journals remain without
   `control_closed`; recovery selects Excel termination only for a matching Excel identity.
   A fixed test harness now terminates the selected process only after re-reading creation
-  time and executable path from the same .NET `Process` object. Production supervisor wiring
-  and Excel descendant-tree cleanup remain follow-up work.
+  time and executable path from the same .NET `Process` object. TASK-438 extends the
+  verified termination to the whole process tree with `taskkill /T /F` and verifies both
+  root and known descendant convergence. Production supervisor wiring remains follow-up work.
 - **Excel save-helper phase identity is now a single test-only schema** (TASK-427 /
   ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
   every phase. `excel_identity` may be `null` only for `starting/open`; it must be
