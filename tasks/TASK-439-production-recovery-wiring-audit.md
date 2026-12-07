@@ -1,6 +1,6 @@
 # TASK-439 Excel helper production recovery wiring audit
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / production recovery preflight
 
 ---
@@ -100,8 +100,9 @@ git diff --check
 
 ### 3. 验收记录
 
-- 文档门禁：adr-index、refscan、card-check、docscan、hygiene、check-ledger、fmt、
-  git diff --check，待 Review 状态同步后执行。
+- `adr-index`、`refscan`、`card-check`、`docscan`、`hygiene`、`check-ledger`、
+  `memory-counts`、`check-comments`、`cargo fmt --all --check`、`git diff --check`：
+  全部 PASSED。
 
 ### 4. DoD 核对
 
@@ -110,7 +111,7 @@ git diff --check
 - [x] 完成方案 A/B 对比并给出推荐。
 - [x] 明确 ADR-0117 的 API、调用时机、错误映射和验收矩阵。
 - [x] 产品代码、schema/API/ErrorCode、依赖与 production surface 零改动。
-- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+- [x] 全部验收命令、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
@@ -127,7 +128,10 @@ git diff --check
 
 ### 8. 外部证据
 
-- implementation PR / CI / merge / main CI：待 Review 状态同步后回填。
+- implementation PR：#986，checks 22（21 success + 1 skipped），merge
+  `b7546ff50aa90a32395322a8f58181725417fc79`。
+- post-merge main CI：`47745342935` success。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
