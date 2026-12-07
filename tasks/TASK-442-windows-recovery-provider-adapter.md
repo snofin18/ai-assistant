@@ -13,6 +13,7 @@
 - `crates/platform/windows/src/excel_com_runner.rs`
 - `crates/platform/windows/src/excel_process_watchdog.rs`
 - `crates/platform/windows/src/excel_save_helper_recovery_identity.rs`
+- `crates/platform/windows/src/excel_save_helper_recovery_runtime.rs`
 - `crates/platform/windows/src/excel_save_helper_recovery_provider.rs`
 - `crates/platform/windows/src/excel_save_helper_recovery_provider_tests.rs`
 - `crates/platform/windows/src/excel_save_helper_supervisor_recovery.rs`
