@@ -1,9 +1,10 @@
 //! 平台抽象 trait 与它们的参数/返回类型（架构 v2 §13.1.1）。
 //!
-//! 本模块按**消费面**分成三个子模块，避免单文件过长（gov §5.4 的 600 行硬上限）：
+//! 本模块按**消费面**分成四个子模块，避免单文件过长（gov §5.4 的 600 行硬上限）：
 //! - [`session`]：会话级（显示器 / 会话状态 / `PlatformService`）
 //! - [`window`]：窗口级（枚举 / 解析 / 状态 / 前台 / 截图 / `WindowProvider`）
 //! - [`ui`]：元素级（树 / 动作 / 合成输入 / 指纹 / `UiAutomationProvider`）
+//! - [`recovery`]：bounded helper recovery provider（ADR-0117）
 //!
 //! ## 为什么用 RPITIT 而不是 `async fn` in trait
 //! `async fn` in trait 会触发 `async_fn_in_trait` lint（"public trait 的 auto trait bound 无法声明"），
@@ -21,10 +22,15 @@
 //! 3. `fingerprint` 是**一等接口**，不是可选装饰（§7.3）。
 //! 4. 所有方法返回 `PlatformResult`（铁律 1：不得静默失败）。
 
+mod recovery;
 mod session;
 mod ui;
 mod window;
 
+pub use recovery::{
+    MAX_RECOVERY_JOURNAL_FAMILIES, RecoveryAction, RecoveryIssue, RecoveryJournalPhase,
+    RecoveryJournalReceipt, RecoveryMode, RecoveryProvider, RecoveryReceipt, RecoveryRequest,
+};
 pub use session::{DisplayInfo, PlatformService, SessionState};
 pub use ui::{
     ElementBounds, ElementQuery, ElementState, FingerprintScope, KeyChord, KeyModifier, KeyTarget,

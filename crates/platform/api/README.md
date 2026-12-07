@@ -9,7 +9,8 @@
 1. **纯类型**（可序列化、可跨进程）：`TargetDescriptor` / `NormalizedPoint` / `Fingerprint` /
    `ElementBounds`（元素物理矩形）/ `CapabilityMatrix`（+ 它携带的 `ProbeContext`：探测时刻 / 平台 / 会话状态）。
 2. **不透明句柄**（**不可**序列化、**不得**跨进程）：`ResolvedWindow` / `ResolvedElement`。
-3. **trait 形状**：`PlatformService` / `WindowProvider` / `UiAutomationProvider`（架构 v2 §13.1.1）。
+3. **trait 形状**：`PlatformService` / `WindowProvider` / `UiAutomationProvider` /
+   `RecoveryProvider`（架构 v2 §13.1.1、ADR-0117）。
 4. **能力矩阵不变量**：`CapabilityMatrix::validate()` 把 `docs/spec/capability-matrix.md` §4 的
    4 条不变量变成**会失败的返回值**，而不是一句注释。
 
@@ -47,6 +48,7 @@
 | `tests/fingerprint.rs` | 指纹形态（前缀 / 长度 / 大小写 / 非 hex） |
 | `tests/handles_not_serializable.rs` | **铁律 8** 的机器校验：扫 `src/handle.rs` 源码，禁止句柄获得序列化能力 |
 | `tests/cdp_contract.rs` | CDP 坐标边界、不透明句柄访问器、身份/snapshot、load 状态、截图元数据与连接参数校验 |
+| `tests/recovery_contract.rs` | bounded recovery request/receipt、absolute root、identity/action 一致性、8-family 上限与 fake provider 泛型调用 |
 
 **本 crate 的测试不使用 `expect` / `unwrap` / `panic!`**（`tests/common/mod.rs` 的 `ok_or_fail`
 等价替代）：`[lints]` 继承 workspace 的 `deny`，而 TASK-016 的 Out of scope 禁止 `#[allow]` 放宽 ——
