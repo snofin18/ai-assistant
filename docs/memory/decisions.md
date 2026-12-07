@@ -372,3 +372,7 @@
 ## 2026-12-07 追加（ADR-0117，Proposed）
 
 - [2026-12-07][DECISION][src:ADR-0117 Proposed；TASK-440] **Excel helper production recovery 必须通过应用中立的 `RecoveryProvider` 边界接入 Host**：platform API 只暴露 bounded `RecoveryRequest` / `RecoveryReceipt`，Windows private adapter 负责 journal 验证、完整 helper/Excel identity 观察、bounded process-tree termination 与 cleanup；agent-core 只决定 startup、task-end、shutdown 调用时机和稳定 incident 投影，不得导入 `windows`、调用 `std::process::Command` 或通用 shell。journal root 与 provider 必须由 production assembly 显式成对注入，单次最多 8 个 active journal family；task-end 失败时保留 journal、anchor、shadow、approval 与 grant，clean receipt 后才能释放。稳定错误复用既有 `VerifyFailed` / `PlatformPermission` / `TargetUnresponsive` / `Transient` / `Fatal`，不新增 ErrorCode。ADR 接受前不得实现 trait/provider/assembly/hook，也不得开放 production `tools.json`、ToolBus Excel surface、rollback 或 assembly；后续按 TASK-441、442、443、444 顺序执行。
+
+## 2026-12-07 追加（ADR-0117，Accepted）
+
+- [2026-12-07][DECISION][src:ADR-0117 Accepted；TASK-440 / TASK-441] **人类明确接受 ADR-0117 recovery boundary**：`assistant-platform-api` 可以按 Accepted contract 新增应用中立的 `RecoveryProvider` 与 bounded request/receipt data types；Windows private adapter、Host startup/task-end/shutdown coordinator、显式 journal root 注入和真实 Host/helper crash acceptance 仍按 TASK-441 至 TASK-444 分卡执行。workflow spec 的 recovery boundary 澄清随之生效，但 production `tools.json`、ToolBus Excel surface、rollback 与 assembly 继续关闭，直到全部实现卡、真实验收和独立 review 完成。

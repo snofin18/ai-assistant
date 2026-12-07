@@ -1,6 +1,6 @@
 # ADR-0117: Excel helper production recovery boundary
 
-状态：**Proposed**（2026-12-07；TASK-440；等待人类批准）
+状态：**Accepted**（2026-12-07 人类明确批准；TASK-440 / TASK-441）
 日期：2026-12-07
 Clarifies：ADR-0111、ADR-0113、ADR-0114、ADR-0116
 Supersedes：—
@@ -24,8 +24,8 @@ TASK-439 又确认 production wiring 缺少六个结构件：
 若 task-end 先生成 incident 字符串再释放 anchor/approval，会丢失恢复证据。因此必须先由
 ADR 冻结 platform/provider 与 Host/coordinator 的责任边界，再允许 TASK-441 至 TASK-444 实现。
 
-本 ADR 保持 **Proposed**。在人类明确批准前，不得修改 workflow spec 的生效规则，也不得
-实现 trait、provider、assembly 或 Host hook。
+本 ADR 已由人类于 2026-12-07 明确接受。spec 的 recovery boundary 澄清现已生效；
+trait、Windows provider、Host coordinator 与真实验收仍必须按 D9 拆卡执行。
 
 ## 决策
 
@@ -219,11 +219,12 @@ Windows private adapter 复用 TASK-437 / TASK-438 的 identity gate 与 process
 
 ## 验证
 
-本 ADR 的 Proposed 阶段只验证：
+ADR 接受阶段验证：
 
 - ADR 登记表编号、状态与文件一致；
-- workflow spec 的澄清明确标记为 Proposed 且接受前不生效；
-- decisions 索引包含待批准条目；
-- 文档门禁全绿，产品代码与依赖零改动。
+- workflow spec 的澄清改为 Accepted 生效契约；
+- decisions 索引同时保留 Proposed 历史并追加 Accepted 裁决；
+- 文档门禁全绿，产品代码与依赖零改动；
+- TASK-441 在 Accepted 落地后才开始实现。
 
-ADR 接受后，D9 的 test matrix 与 D10 的真实 crash gate 才进入实现验收。
+后续 D9 的 test matrix 与 D10 的真实 crash gate 按 TASK-441 至 TASK-444 验收。
