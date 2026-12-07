@@ -153,18 +153,24 @@ rollback、protocol schema 或 Excel/COM 生产面。
 - `cargo test -p assistant-platform-windows recovery_provider`：12 passed。
 - `cargo test -p assistant-platform-windows recovery`：30 passed（provider/recovery runtime）。
 - `cargo test -p assistant-platform-windows`：243 passed / 8 ignored，doctest 1 passed。
-- `cargo test --workspace`：exit 0，全部 unit/integration/doctest 通过。
+- `cargo test --workspace`：在 `c6b4b9a` 最终重跑 exit 0，全部
+  unit/integration/doctest 通过。
 - `cargo test -p assistant-core arch::`：10 passed。
 - `cargo fmt --all --check`、`git diff --check`：PASSED。
-- `cargo clippy -p assistant-platform-windows --all-targets -- -D warnings`：PASSED
-  （仅既有 `clippy::assert_is_empty` unknown-lint warning）。
-- Linux / macOS target clippy：PASSED，均仅有同一既有 unknown-lint warning。
-- `cargo llvm-cov --fail-under-lines 75`：PASSED，workspace line coverage **78.41%**。
+- host `cargo clippy -p assistant-platform-windows --all-targets -- -D warnings`、
+  Linux 与 macOS target clippy：在 `c6b4b9a` 最终重跑 PASSED，均仅有同一既有
+  `clippy::assert_is_empty` unknown-lint warning。
+- `cargo llvm-cov --workspace --fail-under-lines 75`：在 `c6b4b9a` 最终重跑 PASSED，
+  workspace line coverage **78.41%**。
 - `verify-schemas`、`codegen --check`、`check-comments`、`card-check`、`docscan`、
   `refscan`、`hygiene`、`adr-index`、`memory-counts`、`check-ledger`：PASSED
   （保留仓库既有 warning 基线）。
 - `cargo deny check`：**FAILED**，`serde_json 1.0.151` 命中
   `RUSTSEC-2026-0649` / `RUSTSEC-2026-0650`，要求升级到 `>=1.0.157`。
+- implementation PR [#993](https://github.com/snofin18/ai-assistant/pull/993)
+  draft，base `main`，head `c6b4b9aec536c71e15876993aefa4d3c7b834862`，
+  `MERGEABLE` / `UNSTABLE`。push run `47798593984` 与 pull run `47798603226`
+  均为 10 success + 1 failure，唯一失败项为 `cargo deny`。
 - 独立 review 三轮：首轮 3 P1 + 3 P2、复审 3 P1、终审 no findings；
   所有 finding 已修复并补充测试。
 
@@ -176,7 +182,8 @@ rollback、protocol schema 或 Excel/COM 生产面。
 - [x] malformed/access-denied/timeout/partial cleanup 均映射既有 ErrorCode 且保留证据。
 - [x] 真实 hidden controlled process-tree 测试证明根与后代收敛。
 - [ ] Windows/workspace/docs/governance 门禁全绿：除 `cargo deny` advisory 外全绿。
-- [ ] PR/CI/merge/main CI 证据完成：WIP PR 待创建。
+- [ ] PR/CI/merge/main CI 证据完成：PR #993 draft 已创建并核对两条 CI run；
+  因固定 merge gate 的 `cargo deny` 失败，merge/main CI 未执行且不得报成功。
 
 ### 5. 偏差
 
@@ -209,7 +216,7 @@ DRIFT-442-1
 - `serde_json` advisory 修复后才能完成 merge gate。
 - TASK-443 仍负责 Host startup/task-end/shutdown coordinator、journal root 注入与 recovery gate。
 - TASK-444 仍负责真实 Host kill/restart、helper crash、`EXCEL.EXE=0` 人工在场验收。
-- provider/测试文件超过 600 行软阈值（804/724），hygiene 为 warning；public surface 未扩到 Host/Tool。
+- provider/测试文件超过 600 行软阈值（773/837），hygiene 为 warning；public surface 未扩到 Host/Tool。
 
 ### 8. 新增长期记忆
 
