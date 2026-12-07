@@ -41,12 +41,13 @@
 - 只处理完整身份匹配的 helper / Excel；
 - 失败保留 incident 和 journal，交人工处理。
 
-> **ADR-0117 Proposed 澄清，接受前不生效。** recovery wiring 必须在
+> **ADR-0117 Accepted recovery boundary。** recovery wiring 必须在
 > `assistant-platform-api` 的 `RecoveryProvider` 后执行：platform provider 负责 journal、
 > identity、bounded process-tree termination 与 cleanup，Host 只负责 startup/task-end/shutdown
 > 的调用时机、门禁顺序和结构化 incident。journal root 必须显式注入且有界；task-end 只有在
-> clean recovery receipt 后才可释放 anchor/shadow/approval。该段在 ADR-0117 被人类接受前
-> 不构成实现授权，production `tools.json`、ToolBus、rollback 与 assembly 继续关闭。
+> clean recovery receipt 后才可释放 anchor/shadow/approval。该边界已随 ADR-0117 Accepted
+> 生效；production `tools.json`、ToolBus、rollback 与 assembly 仍须等待 TASK-441 至
+> TASK-444 和 production gate 完成。
 
 ## 3. IPC
 
