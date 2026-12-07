@@ -143,7 +143,7 @@ git diff --check
 - integration-test crate 继承 workspace `unsafe_code=deny`，因此没有直接调用 Windows FFI；
   改为固定、无用户拼接的 PowerShell/.NET Process harness。身份读取与 Kill 使用同一个
   Process 对象，未放宽 lint，也未新增 production 依赖。
-- 本轮 rollout audit 确认 shell 选择偏差为 **bash=8 / cmd=0 / missing=0**；所有误填均被
+- 本轮 rollout audit 确认 shell 选择偏差为 **bash=12 / cmd=0 / missing=0**；所有误填均被
   PreToolUse 重写，audit 后未再使用 bash。
 
 ### 6. 新增长期记忆
