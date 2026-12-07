@@ -57,6 +57,7 @@ impl ExcelProcessTerminationReport {
         }
     }
 
+    #[cfg(windows)]
     pub(super) const fn root_was_alive(self) -> bool {
         self.root_was_alive
     }
