@@ -48,17 +48,21 @@ struct TestJournalRoot {
 struct ControlledProcess {
     child: Option<Child>,
     identity: ProcessIdentity,
+    descendant_process_id: u32,
 }
 
 impl ControlledProcess {
-    fn spawn() -> PlatformResult<Self> {
+    fn spawn(root: &Path) -> PlatformResult<Self> {
+        let child_pid_path = root.join("controlled-child.pid");
+        let script = r"
+$ErrorActionPreference = 'Stop'
+$child = Start-Process -FilePath cmd.exe -ArgumentList @('/D','/Q','/C','ping.exe -n 60 127.0.0.1 >nul') -PassThru -WindowStyle Hidden
+[IO.File]::WriteAllText($env:ASSISTANT_CONTROLLED_CHILD_PID_FILE, [string]$child.Id)
+Wait-Process -Id $child.Id
+";
         let mut child = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Start-Sleep -Seconds 60",
-            ])
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("ASSISTANT_CONTROLLED_CHILD_PID_FILE", &child_pid_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -71,9 +75,23 @@ impl ControlledProcess {
         loop {
             match probe_process_identity(process_id) {
                 Ok(Some(identity)) => {
+                    let descendant_process_id = match read_controlled_child_pid(&child_pid_path) {
+                        Ok(process_id) => process_id,
+                        Err(error) => {
+                            if let Err(cleanup_error) =
+                                terminate_controlled_process(&mut child, process_id)
+                            {
+                                return Err(supervisor::supervisor_invalid(format!(
+                                    "{error}; controlled-tree cleanup also failed: {cleanup_error}"
+                                )));
+                            }
+                            return Err(error);
+                        }
+                    };
                     return Ok(Self {
                         child: Some(child),
                         identity,
+                        descendant_process_id,
                     });
                 }
                 Ok(None) => {}
@@ -152,6 +170,28 @@ impl ControlledProcess {
         let status = terminate_controlled_process(child, self.identity.process_id)?;
         self.child.take();
         Ok(status)
+    }
+}
+
+fn read_controlled_child_pid(path: &Path) -> PlatformResult<u32> {
+    let deadline = Instant::now() + IDENTITY_TIMEOUT;
+    loop {
+        if let Ok(text) = fs::read_to_string(path) {
+            let text = text.trim();
+            if !text.is_empty() {
+                return text.parse::<u32>().map_err(|error| {
+                    supervisor::supervisor_invalid(format!(
+                        "controlled child pid is invalid: {error}"
+                    ))
+                });
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(supervisor::supervisor_invalid(
+                "controlled child pid was not observable before its deadline",
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -586,8 +626,10 @@ fn test_supervisor_crash_before_clean_shutdown_retains_early_journals() -> Platf
 
 #[test]
 fn test_recovery_termination_executes_only_identity_matched_process() -> PlatformResult<()> {
-    let mut process = ControlledProcess::spawn()?;
+    let root = TestJournalRoot::new()?;
+    let mut process = ControlledProcess::spawn(&root.path)?;
     let process_id = process.identity.process_id;
+    let descendant_process_id = process.descendant_process_id;
     terminate_recovery_excel(
         &process.identity,
         RecoveryProcessState::Missing,
@@ -598,13 +640,16 @@ fn test_recovery_termination_executes_only_identity_matched_process() -> Platfor
         !status.success(),
         "identity-matched controlled process unexpectedly exited cleanly"
     );
-    assert_process_gone(process_id)
+    assert_process_gone(process_id)?;
+    assert_process_gone(descendant_process_id)
 }
 
 #[test]
 fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> PlatformResult<()> {
-    let mut process = ControlledProcess::spawn()?;
+    let root = TestJournalRoot::new()?;
+    let mut process = ControlledProcess::spawn(&root.path)?;
     let process_id = process.identity.process_id;
+    let descendant_process_id = process.descendant_process_id;
     let mut stale_identity = process.identity.clone();
     stale_identity.start_time_100ns = stale_identity.start_time_100ns.saturating_add(1);
 
@@ -619,6 +664,7 @@ fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> Platfor
     };
     assert_eq!(stale_error.code(), assistant_platform_api::ErrorCode::Fatal);
     assert!(process.is_running()?);
+    assert!(probe_process_identity(descendant_process_id)?.is_some());
 
     let Err(live_error) = terminate_recovery_excel(
         &process.identity,
@@ -634,13 +680,15 @@ fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> Platfor
         assistant_platform_api::ErrorCode::ToolInvalidArgs
     );
     assert!(process.is_running()?);
+    assert!(probe_process_identity(descendant_process_id)?.is_some());
 
     let status = process.terminate()?;
     assert!(
         !status.success(),
         "controlled process cleanup unexpectedly reported a clean exit"
     );
-    assert_process_gone(process_id)
+    assert_process_gone(process_id)?;
+    assert_process_gone(descendant_process_id)
 }
 
 #[test]

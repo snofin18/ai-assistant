@@ -18,7 +18,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,50 @@ const MAX_PIPE_NAME_BYTES: usize = 200;
 const MAX_TOKEN_ENVIRONMENT_BYTES: usize = 128;
 const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
 const IDENTITY_POLL_INTERVAL: Duration = Duration::from_millis(20);
+#[cfg(windows)]
+const RECOVERY_TERMINATION_PID_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PID";
+#[cfg(windows)]
+const RECOVERY_TERMINATION_START_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_START";
+#[cfg(windows)]
+const RECOVERY_TERMINATION_PATH_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PATH";
+#[cfg(windows)]
+const RECOVERY_TERMINATION_MAX_DIAGNOSTIC_BYTES: usize = 8_192;
+#[cfg(windows)]
+const RECOVERY_TERMINATION_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+try {
+    $pidValue = [uint32]$env:ASSISTANT_RECOVERY_EXCEL_PID
+    $expectedStart = [uint64]$env:ASSISTANT_RECOVERY_EXCEL_START
+    $expectedPath = $env:ASSISTANT_RECOVERY_EXCEL_PATH
+    $process = [System.Diagnostics.Process]::GetProcessById([int]$pidValue)
+    $actualStart = [uint64]$process.StartTime.ToFileTimeUtc()
+    $actualPath = $process.MainModule.FileName
+    if ($actualStart -ne $expectedStart) {
+        [Console]::Error.WriteLine('recovery process creation time changed')
+        exit 21
+    }
+    if (-not [string]::Equals($actualPath, $expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        [Console]::Error.WriteLine('recovery process executable path changed')
+        exit 22
+    }
+    $taskkill = Start-Process -FilePath taskkill.exe `
+        -ArgumentList @('/PID', [string]$pidValue, '/T', '/F') `
+        -Wait -PassThru -WindowStyle Hidden
+    if (-not $process.WaitForExit(5000)) {
+        [Console]::Error.WriteLine('recovery process did not exit within 5000 ms')
+        exit 23
+    }
+    if ($taskkill.ExitCode -ne 0) {
+        [Console]::Error.WriteLine("taskkill failed with exit code $($taskkill.ExitCode)")
+        exit 24
+    }
+    exit 0
+}
+catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 20
+}
+"#;
 
 /// Complete process identity captured for helper or Excel ownership checks.
 ///
@@ -262,44 +306,25 @@ pub fn terminate_recovery_excel(
 
 #[cfg(windows)]
 fn terminate_identity_matched_windows_process(expected: &ProcessIdentity) -> PlatformResult<()> {
-    const PID_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PID";
-    const START_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_START";
-    const PATH_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PATH";
-    const MAX_DIAGNOSTIC_BYTES: usize = 8_192;
-    let script = r"
-$ErrorActionPreference = 'Stop'
-try {
-    $pidValue = [uint32]$env:ASSISTANT_RECOVERY_EXCEL_PID
-    $expectedStart = [uint64]$env:ASSISTANT_RECOVERY_EXCEL_START
-    $expectedPath = $env:ASSISTANT_RECOVERY_EXCEL_PATH
-    $process = [System.Diagnostics.Process]::GetProcessById([int]$pidValue)
-    $actualStart = [uint64]$process.StartTime.ToFileTimeUtc()
-    $actualPath = $process.MainModule.FileName
-    if ($actualStart -ne $expectedStart) {
-        [Console]::Error.WriteLine('recovery process creation time changed')
-        exit 21
-    }
-    if (-not [string]::Equals($actualPath, $expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
-        [Console]::Error.WriteLine('recovery process executable path changed')
-        exit 22
-    }
-    $process.Kill()
-    if (-not $process.WaitForExit(5000)) {
-        [Console]::Error.WriteLine('recovery process did not exit within 5000 ms')
-        exit 23
-    }
-    exit 0
-}
-catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
-    exit 20
-}
-";
     let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env(PID_ENVIRONMENT, expected.process_id.to_string())
-        .env(START_ENVIRONMENT, expected.start_time_100ns.to_string())
-        .env(PATH_ENVIRONMENT, &expected.executable_path)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            RECOVERY_TERMINATION_SCRIPT,
+        ])
+        .env(
+            RECOVERY_TERMINATION_PID_ENVIRONMENT,
+            expected.process_id.to_string(),
+        )
+        .env(
+            RECOVERY_TERMINATION_START_ENVIRONMENT,
+            expected.start_time_100ns.to_string(),
+        )
+        .env(
+            RECOVERY_TERMINATION_PATH_ENVIRONMENT,
+            &expected.executable_path,
+        )
         .stdin(Stdio::null())
         .output()
         .map_err(|error| {
@@ -309,7 +334,17 @@ catch {
                 &error,
             )
         })?;
-    if output.stdout.len().saturating_add(output.stderr.len()) > MAX_DIAGNOSTIC_BYTES {
+    map_recovery_termination_output(expected, &output)
+}
+
+#[cfg(windows)]
+fn map_recovery_termination_output(
+    expected: &ProcessIdentity,
+    output: &Output,
+) -> PlatformResult<()> {
+    if output.stdout.len().saturating_add(output.stderr.len())
+        > RECOVERY_TERMINATION_MAX_DIAGNOSTIC_BYTES
+    {
         return Err(PlatformError::new(
             ErrorCode::Fatal,
             "recovery termination diagnostics exceeded their fixed bound",
@@ -330,6 +365,14 @@ catch {
             format!(
                 "recovery Excel did not terminate within 5000 ms: pid={}",
                 expected.process_id
+            ),
+        )),
+        Some(24) => Err(PlatformError::new(
+            ErrorCode::Fatal,
+            format!(
+                "recovery Excel process-tree termination failed for pid {}: {}",
+                expected.process_id,
+                String::from_utf8_lossy(&output.stderr).trim()
             ),
         )),
         status => Err(PlatformError::new(
