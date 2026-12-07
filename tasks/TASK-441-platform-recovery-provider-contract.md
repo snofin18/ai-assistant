@@ -1,6 +1,6 @@
 # TASK-441 platform recovery provider contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / platform recovery contract
 
 ---
@@ -72,7 +72,7 @@ platform-api 无平台依赖，Windows provider 与 Host wiring 仍未实现。
 - [ ] test-local fake provider 证明 trait 可被泛型调用且返回结构化 receipt。
 - [ ] `assistant-platform-api` fmt/test/clippy/coverage 与 docs/governance 门禁全绿。
 - [ ] Windows adapter、Host、ToolBus、`tools.json`、rollback、assembly 与 Excel/COM 零改动。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ## 依赖
 
@@ -145,7 +145,10 @@ platform-api 无平台依赖，Windows provider 与 Host wiring 仍未实现。
 
 ### 8. 外部证据
 
-- implementation PR：待创建。
+- implementation PR：#991，checks 22（21 success + 1 skipped），merge
+  `a0f2c9425106b8eb7d94ff6b5cca269c9900df6a`。
+- post-merge main CI：`47767432275` success（10 success + 1 skipped）。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
