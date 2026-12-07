@@ -33,6 +33,8 @@ use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 use dispatch::write_acceptance_command;
 use dispatch::{send_response, shutdown_command, shutdown_result};
 use excel_ownership_journal::ExcelOwnershipJournalStore;
+#[cfg(windows)]
+use process_watchdog::ExcelProcessWatchdogBackend;
 use process_watchdog::{
     ExcelProcessWatchdog, ExcelProcessWatchdogController, WATCHDOG_RESPONSE_WAIT,
     WATCHDOG_TERMINATION_WAIT,
@@ -743,6 +745,75 @@ mod process_watchdog;
 #[cfg(windows)]
 #[path = "excel_process_watchdog_windows.rs"]
 mod process_watchdog_windows;
+
+/// Terminate one fully verified process tree through the Windows private backend.
+///
+/// This helper reuses the watchdog's identity revalidation, descendant capture,
+/// direct `TerminateProcess`, and bounded wait semantics. It has the side effect
+/// of terminating the matching tree and is not idempotent after convergence.
+///
+/// # Errors
+/// Returns `TargetUnresponsive` when the tree does not converge before `timeout`
+/// and propagates the backend's stable process error code for identity/OS failures.
+#[cfg(windows)]
+pub(crate) fn terminate_verified_process_tree(
+    identity: &crate::excel_save_helper_recovery_identity::ProcessIdentity,
+    timeout: Duration,
+) -> PlatformResult<()> {
+    let owned = ExcelOwnedProcessIdentity::new(
+        identity.process_id,
+        identity.start_time_100ns,
+        identity.executable_path.clone(),
+    )?;
+    let mut backend = process_watchdog_windows::WindowsProcessTreeBackend::new();
+    let report = backend.terminate_verified_tree(&owned, timeout)?;
+    termination_report_result(report)
+}
+
+#[cfg(windows)]
+fn termination_report_result(
+    report: process_watchdog::ExcelProcessTerminationReport,
+) -> PlatformResult<()> {
+    if !report.root_was_alive() {
+        Err(PlatformError::new(
+            ErrorCode::TargetUnresponsive,
+            "verified Excel root exited before recovery termination could observe its tree",
+        ))
+    } else if report.converged() {
+        Ok(())
+    } else {
+        Err(PlatformError::new(
+            ErrorCode::TargetUnresponsive,
+            "verified Excel process tree did not converge before its deadline",
+        ))
+    }
+}
+
+#[cfg(all(test, windows))]
+mod recovery_termination_tests {
+    use super::*;
+
+    #[test]
+    fn test_recovery_termination_requires_observed_root_and_convergence() -> PlatformResult<()> {
+        let missing_root =
+            process_watchdog::ExcelProcessTerminationReport::new(false, false, 0, true);
+        assert_eq!(
+            termination_report_result(missing_root).map_err(|error| error.code()),
+            Err(ErrorCode::TargetUnresponsive)
+        );
+
+        let converged = process_watchdog::ExcelProcessTerminationReport::new(true, true, 1, true);
+        termination_report_result(converged)?;
+
+        let unconverged =
+            process_watchdog::ExcelProcessTerminationReport::new(true, true, 1, false);
+        assert_eq!(
+            termination_report_result(unconverged).map_err(|error| error.code()),
+            Err(ErrorCode::TargetUnresponsive)
+        );
+        Ok(())
+    }
+}
 
 #[path = "excel_com_runner_dispatch.rs"]
 mod dispatch;

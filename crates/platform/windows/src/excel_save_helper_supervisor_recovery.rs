@@ -1,8 +1,9 @@
 //! Bounded recovery-journal parsing and decisions for the Excel helper supervisor.
 //!
-//! This module is test-only and never terminates a process itself. It accepts
-//! complete helper/Excel observations and returns a fail-closed action for the
-//! Host to execute after identity revalidation.
+//! The module is shared by the test-only launch supervisor and the production
+//! Windows recovery provider. It never terminates a process itself; it accepts
+//! complete helper/Excel observations and returns a fail-closed action after
+//! identity and journal validation.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,7 +11,9 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
-use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
+use crate::cdp::{JsonValue, parse};
+#[cfg(test)]
+use crate::cdp::{encode, object, string, unsigned};
 
 use super::{ProcessIdentity, same_image_path, supervisor_invalid, supervisor_path_io_error};
 
@@ -21,9 +24,11 @@ const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
 const MAX_RESULT_SUMMARY_BYTES: usize = 256;
 const MAX_RECOVERY_JOURNAL_BYTES: usize = 131_072;
 const MAX_RECOVERY_JOURNALS: usize = 8;
+const MAX_RECOVERY_FAMILY_FILES: usize = MAX_RECOVERY_JOURNALS * 6;
 
+/// Stable phase stored in one bounded Excel save-helper journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RecoveryPhase {
+pub enum RecoveryPhase {
     Starting,
     Open,
     Writing,
@@ -52,10 +57,11 @@ impl RecoveryPhase {
     }
 }
 
+/// Complete helper process identity plus its local-control pipe nonce.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RecoveryHelperIdentity {
-    process: ProcessIdentity,
-    pipe_nonce: String,
+pub struct RecoveryHelperIdentity {
+    pub process: ProcessIdentity,
+    pub pipe_nonce: String,
 }
 
 impl RecoveryHelperIdentity {
@@ -82,21 +88,21 @@ impl RecoveryHelperIdentity {
 /// phase-specific Excel identity rule, workbook path shape, and deadline.
 /// Parsing and validation have no side effects and are idempotent.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RecoveryJournal {
-    request_id: String,
-    task_id: u64,
-    session_id: u64,
-    helper_identity: RecoveryHelperIdentity,
-    excel_identity: Option<ProcessIdentity>,
-    workbook_path: String,
-    phase: RecoveryPhase,
-    created_at_utc: u64,
-    deadline_utc: u64,
-    result_summary: String,
+pub struct RecoveryJournal {
+    pub request_id: String,
+    pub task_id: u64,
+    pub session_id: u64,
+    pub helper_identity: RecoveryHelperIdentity,
+    pub excel_identity: Option<ProcessIdentity>,
+    pub workbook_path: String,
+    pub phase: RecoveryPhase,
+    pub created_at_utc: u64,
+    pub deadline_utc: u64,
+    pub result_summary: String,
 }
 
 impl RecoveryJournal {
-    fn validate(&self, now_utc: u64) -> PlatformResult<()> {
+    fn validate(&self, now_utc: u64, allow_expired: bool) -> PlatformResult<()> {
         if self.request_id.is_empty()
             || self.request_id.len() > MAX_REQUEST_ID_BYTES
             || !self
@@ -133,7 +139,12 @@ impl RecoveryJournal {
                 "recovery journal workbook path is not an absolute .xlsx path",
             ));
         }
-        if self.created_at_utc >= self.deadline_utc || now_utc >= self.deadline_utc {
+        if self.created_at_utc >= self.deadline_utc {
+            return Err(supervisor_invalid(
+                "recovery journal deadline precedes its creation time",
+            ));
+        }
+        if !allow_expired && now_utc >= self.deadline_utc {
             return Err(supervisor_invalid("recovery journal deadline has expired"));
         }
         if self.result_summary.len() > MAX_RESULT_SUMMARY_BYTES {
@@ -190,12 +201,13 @@ pub enum RecoveryAction {
 
 /// One parsed recovery journal together with its verified source path.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RecoveryJournalFile {
-    pub(super) path: PathBuf,
-    pub(super) journal: RecoveryJournal,
+pub struct RecoveryJournalFile {
+    pub path: PathBuf,
+    pub journal: RecoveryJournal,
 }
 
 /// Complete identity that a clean control-only shutdown must match.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub struct CleanControlExpectation<'value> {
     pub start_request_id: &'value str,
@@ -206,6 +218,7 @@ pub struct CleanControlExpectation<'value> {
 }
 
 /// Observations required before early journal deletion is considered.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CleanControlObservation {
     pub clean_response_observed: bool,
@@ -222,6 +235,7 @@ pub struct CleanControlObservation {
 /// Returns `ToolInvalidArgs` when the clean response is absent, the helper is
 /// not fully exited, or any journal identity/shape drifts. Returns `Fatal` when
 /// deletion is partial or a removed file remains observable.
+#[cfg(test)]
 pub fn cleanup_clean_control_journals(
     root: &Path,
     now_utc: u64,
@@ -233,6 +247,7 @@ pub fn cleanup_clean_control_journals(
     })
 }
 
+#[cfg(test)]
 fn cleanup_clean_control_journals_with_remover(
     root: &Path,
     now_utc: u64,
@@ -275,6 +290,7 @@ fn cleanup_clean_control_journals_with_remover(
     Ok(removed)
 }
 
+#[cfg(test)]
 fn validate_clean_control_observation(observation: CleanControlObservation) -> PlatformResult<()> {
     if !observation.clean_response_observed {
         return Err(supervisor_invalid(
@@ -289,6 +305,7 @@ fn validate_clean_control_observation(observation: CleanControlObservation) -> P
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_clean_control_expectation(
     expectation: &CleanControlExpectation<'_>,
 ) -> PlatformResult<()> {
@@ -315,6 +332,7 @@ fn validate_clean_control_expectation(
     .validate()
 }
 
+#[cfg(test)]
 fn validate_clean_control_journal_set(
     journals: &[RecoveryJournalFile],
     expectation: &CleanControlExpectation<'_>,
@@ -373,6 +391,7 @@ fn validate_clean_control_journal_set(
     Ok(())
 }
 
+#[cfg(test)]
 fn remaining_journal_paths(journals: &[RecoveryJournalFile]) -> Vec<PathBuf> {
     journals
         .iter()
@@ -381,6 +400,7 @@ fn remaining_journal_paths(journals: &[RecoveryJournalFile]) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(test)]
 fn format_paths(paths: &[PathBuf]) -> String {
     if paths.is_empty() {
         return "[]".to_owned();
@@ -430,9 +450,28 @@ pub const fn decide_recovery_action(
 ///
 /// # Errors
 /// Returns `ToolInvalidArgs` for malformed, expired, or drifted journal input.
-pub(super) fn parse_recovery_journal(
+#[cfg(test)]
+pub fn parse_recovery_journal(input: &[u8], now_utc: u64) -> PlatformResult<RecoveryJournal> {
+    parse_recovery_journal_with_policy(input, now_utc, false)
+}
+
+/// Parse one journal for an actual startup/task-end recovery sweep.
+///
+/// An expired session deadline remains actionable; the caller's request timeout
+/// still bounds observation and destructive work. Malformed input returns
+/// `ToolInvalidArgs`, which the production provider maps to `VerifyFailed`. The
+/// call is read-only and idempotent.
+pub fn parse_recovery_journal_for_recovery(
     input: &[u8],
     now_utc: u64,
+) -> PlatformResult<RecoveryJournal> {
+    parse_recovery_journal_with_policy(input, now_utc, true)
+}
+
+fn parse_recovery_journal_with_policy(
+    input: &[u8],
+    now_utc: u64,
+    allow_expired: bool,
 ) -> PlatformResult<RecoveryJournal> {
     validate_recovery_input(input)?;
     let value = parse(input)?;
@@ -455,7 +494,7 @@ pub(super) fn parse_recovery_journal(
     )?;
     validate_recovery_schema(fields)?;
     let journal = recovery_journal_from_fields(fields)?;
-    journal.validate(now_utc)?;
+    journal.validate(now_utc, allow_expired)?;
     Ok(journal)
 }
 
@@ -506,9 +545,31 @@ fn recovery_journal_from_fields(
 /// # Errors
 /// Returns `Fatal` above the file-count bound or for filesystem failures;
 /// malformed journal content propagates `parse_recovery_journal` errors.
-pub(super) fn load_recovery_journal_files(
+#[cfg(test)]
+pub fn load_recovery_journal_files(
     root: &Path,
     now_utc: u64,
+) -> PlatformResult<Vec<RecoveryJournalFile>> {
+    load_recovery_journal_files_with_policy(root, now_utc, false, MAX_RECOVERY_JOURNALS)
+}
+
+/// Load bounded journals while allowing already-expired session deadlines.
+///
+/// The root must already be an absolute directory. Files above the size/count
+/// bounds or malformed journals fail closed. The call is read-only and idempotent
+/// for unchanged files.
+pub fn load_recovery_journal_files_for_recovery(
+    root: &Path,
+    now_utc: u64,
+) -> PlatformResult<Vec<RecoveryJournalFile>> {
+    load_recovery_journal_files_with_policy(root, now_utc, true, MAX_RECOVERY_FAMILY_FILES)
+}
+
+fn load_recovery_journal_files_with_policy(
+    root: &Path,
+    now_utc: u64,
+    allow_expired: bool,
+    max_files: usize,
 ) -> PlatformResult<Vec<RecoveryJournalFile>> {
     if !root.is_absolute() || !root.is_dir() {
         return Err(supervisor_invalid(
@@ -522,18 +583,21 @@ pub(super) fn load_recovery_journal_files(
         let entry = entry.map_err(|error| {
             supervisor_path_io_error("read recovery journal entry", root, &error)
         })?;
-        if journals.len() >= MAX_RECOVERY_JOURNALS {
+        if journals.len() >= max_files {
             return Err(PlatformError::new(
                 ErrorCode::Fatal,
-                "recovery journal count exceeds its fixed bound",
+                format!("recovery journal file count exceeds its fixed bound of {max_files}"),
             ));
         }
         let path = entry.path();
-        let metadata = fs::metadata(&path)
+        let metadata = fs::symlink_metadata(&path)
             .map_err(|error| supervisor_path_io_error("inspect recovery journal", &path, &error))?;
-        if !metadata.is_file() || metadata.len() > MAX_RECOVERY_JOURNAL_BYTES as u64 {
+        if is_reparse_metadata(&metadata)
+            || !metadata.is_file()
+            || metadata.len() > MAX_RECOVERY_JOURNAL_BYTES as u64
+        {
             return Err(supervisor_invalid(format!(
-                "recovery journal is not a regular bounded file: {}",
+                "recovery journal is not a regular non-reparse bounded file: {}",
                 path.display()
             )));
         }
@@ -541,10 +605,26 @@ pub(super) fn load_recovery_journal_files(
             .map_err(|error| supervisor_path_io_error("read recovery journal", &path, &error))?;
         journals.push(RecoveryJournalFile {
             path,
-            journal: parse_recovery_journal(&content, now_utc)?,
+            journal: parse_recovery_journal_with_policy(&content, now_utc, allow_expired)?,
         });
     }
     Ok(journals)
+}
+
+fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn parse_process_identity(value: &JsonValue, context: &str) -> PlatformResult<ProcessIdentity> {
@@ -646,6 +726,9 @@ fn is_valid_absolute_path(path: &str, maximum_bytes: usize) -> bool {
 
 fn is_valid_local_workbook_path(path: &str) -> bool {
     is_valid_absolute_path(path, MAX_EXECUTABLE_PATH_BYTES)
+        && !Path::new(path)
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
         && matches!(
             Path::new(path).components().next(),
             Some(Component::Prefix(prefix))
@@ -653,7 +736,11 @@ fn is_valid_local_workbook_path(path: &str) -> bool {
         )
 }
 
-fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
+/// Encode a bounded journal fixture for recovery tests.
+///
+/// This is a pure test helper and has no production side effects.
+#[cfg(test)]
+pub fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
     encode(&object([
         (
             "schema_version",
@@ -681,6 +768,7 @@ fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
     ]))
 }
 
+#[cfg(test)]
 fn encode_recovery_helper_identity(identity: &RecoveryHelperIdentity) -> JsonValue {
     object([
         (
@@ -699,6 +787,7 @@ fn encode_recovery_helper_identity(identity: &RecoveryHelperIdentity) -> JsonVal
     ])
 }
 
+#[cfg(test)]
 fn encode_process_identity(identity: &ProcessIdentity) -> JsonValue {
     object([
         ("process_id", unsigned(u64::from(identity.process_id))),
@@ -707,6 +796,7 @@ fn encode_process_identity(identity: &ProcessIdentity) -> JsonValue {
     ])
 }
 
+#[cfg(test)]
 const fn recovery_phase_name(phase: RecoveryPhase) -> &'static str {
     match phase {
         RecoveryPhase::Starting => "starting",
