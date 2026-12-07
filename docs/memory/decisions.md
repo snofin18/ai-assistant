@@ -368,3 +368,7 @@
 ## 2026-12-03 追加（ADR-0116，Accepted）
 
 - [2026-12-03][DECISION][src:ADR-0116 Accepted；TASK-433] **人类批准 control-only clean shutdown 契约**：仅允许 `open + excel_identity=null + open_writable_attempted=false` 的 `start_session -> heartbeat -> shutdown`。收到 `open_writable` message kind 时，必须在 payload 校验、journal 发布与 identity 变更之前永久 latch；helper 不发布伪造 `terminal`、不删除 early journal，只返回 `control_closed`。TASK-433 实现 test-only 状态机；真实 helper 闭环、supervisor cleanup 和 crash 负测留给后续卡。
+
+## 2026-12-07 追加（ADR-0117，Proposed）
+
+- [2026-12-07][DECISION][src:ADR-0117 Proposed；TASK-440] **Excel helper production recovery 必须通过应用中立的 `RecoveryProvider` 边界接入 Host**：platform API 只暴露 bounded `RecoveryRequest` / `RecoveryReceipt`，Windows private adapter 负责 journal 验证、完整 helper/Excel identity 观察、bounded process-tree termination 与 cleanup；agent-core 只决定 startup、task-end、shutdown 调用时机和稳定 incident 投影，不得导入 `windows`、调用 `std::process::Command` 或通用 shell。journal root 与 provider 必须由 production assembly 显式成对注入，单次最多 8 个 active journal family；task-end 失败时保留 journal、anchor、shadow、approval 与 grant，clean receipt 后才能释放。稳定错误复用既有 `VerifyFailed` / `PlatformPermission` / `TargetUnresponsive` / `Transient` / `Fatal`，不新增 ErrorCode。ADR 接受前不得实现 trait/provider/assembly/hook，也不得开放 production `tools.json`、ToolBus Excel surface、rollback 或 assembly；后续按 TASK-441、442、443、444 顺序执行。
