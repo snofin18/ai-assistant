@@ -1,5 +1,6 @@
 # 阶段 2 — Excel L1 COM + Adapter 规范化
 
+> TASK-444 当前 **Blocked**：`DRIFT-444-1` 证明 `open_writable` 的 Host-supplied Excel identity 与 ADR-0113 D2 的 helper-owned Excel 冲突；控制面 helper 基线已真实通过，但 helper-owned Excel orphan 验收不得用 fake/manual identity 代替。
 > 周期 6~8 周　状态：**InProgress（2026-12-08）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 / TASK-427 / TASK-428 / TASK-429 / TASK-430 / TASK-431 / TASK-432 已完成；TASK-433 / TASK-434 / TASK-435 / TASK-436 / TASK-437 / TASK-438 / TASK-439 / TASK-440 / TASK-441 / TASK-445 / TASK-442 / TASK-443 已完成；ADR-0113/0114/0115/0116/0117 Accepted；production control loop、真实 Host/helper crash acceptance、COM save 与 Tool surface 继续关闭。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
@@ -209,6 +210,7 @@
 | 7f dependency security remediation | **TASK-445 ✅** | dependency security / lockfile | `tasks/TASK-445-serde-json-rustsec-remediation.md` | Done：serde_json 1.0.151 -> 1.0.157；PR #998 checks 22（21 success + 1 skipped），merge `0b466fb` / main CI `47959151017` success；不动 Cargo.toml、产品代码或 advisory policy |
 | 7g Windows recovery provider adapter | **TASK-442 ✅** | Windows platform / recovery | `tasks/TASK-442-windows-recovery-provider-adapter.md` | Done：Windows private `WindowsRecoveryProvider`、family/TaskEnd/expired-deadline recovery、direct identity-gated process-tree termination；provider 12/12，platform 252 passed / 8 ignored，workspace/deny/coverage/governance 全绿；PR #993 checks 22（21 success + 1 skipped），merge `524da38` / main CI `47965698162` success |
 | 7h Host recovery coordinator | **TASK-443 ✅** | Host assembly / recovery | `tasks/TASK-443-host-recovery-coordinator.md` | Done：显式 provider/root/timeout；startup 先于 ToolBus；task-end clean 后释放；shutdown sweep；旧 API fail-closed；fake provider gate 测试；PR #1000 checks 22（21 success + 1 skipped），merge `0ce15f9` / main CI `47978874289` success |
+| 7i real Host/helper crash acceptance | **TASK-444 Blocked** | Excel T2.2 / human-present acceptance | `tasks/TASK-444-excel-host-helper-real-crash-acceptance.md` | Blocked：`DRIFT-444-1` 证明 `open_writable` 的 Host-supplied Excel identity 与 ADR-0113 D2 helper ownership 冲突；真实 helper control-only 1/1 与 crash-before-clean-shutdown 1/1 仅作基线，helper-owned Excel orphan 与最终 `EXCEL.EXE=0` 未执行；`PL-121` 待契约裁决 |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 
