@@ -1,6 +1,6 @@
 # TASK-442 Windows recovery provider adapter
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Windows recovery provider
 
 ---
@@ -171,9 +171,9 @@ rollback、protocol schema 或 Excel/COM 生产面。
   `serde_json 1.0.157`；merge `0b466fb`，post-merge main CI `47959151017`
   success。TASK-442 分支已合入该 main，待本轮完整重跑后更新最终 head/CI。
 - implementation PR [#993](https://github.com/snofin18/ai-assistant/pull/993)
-  draft，base `main`，head `c6b4b9aec536c71e15876993aefa4d3c7b834862`，
-  `MERGEABLE` / `UNSTABLE`。push run `47798593984` 与 pull run `47798603226`
-  均为 10 success + 1 failure，唯一失败项为 `cargo deny`。
+  最终 head `f4102eb`，checks 22（21 success + 1 skipped），merge
+  `524da385a41fd5c5a7c6c5f56d2967348f7b1c91`；post-merge main CI
+  `47965698162` success（10 success + 1 skipped）。
 - 独立 review 三轮：首轮 3 P1 + 3 P2、复审 3 P1、终审 no findings；
   所有 finding 已修复并补充测试。
 
@@ -184,14 +184,14 @@ rollback、protocol schema 或 Excel/COM 生产面。
 - [x] matching Excel tree 仅在 helper 已退出且身份重验后终止，并产生可验证 receipt。
 - [x] malformed/access-denied/timeout/partial cleanup 均映射既有 ErrorCode 且保留证据。
 - [x] 真实 hidden controlled process-tree 测试证明根与后代收敛。
-- [ ] Windows/workspace/docs/governance 门禁全绿：除 `cargo deny` advisory 外全绿。
-- [ ] PR/CI/merge/main CI 证据完成：PR #993 draft 已创建并核对两条 CI run；
-  因固定 merge gate 的 `cargo deny` 失败，merge/main CI 未执行且不得报成功。
+- [x] Windows/workspace/docs/governance 门禁全绿：TASK-445 remediation 后 full gate 通过。
+- [x] PR/CI/merge/main CI 证据完成：PR #993 checks 22，merge `524da38`，
+  post-merge main CI `47965698162` success。
 
 ### 5. 偏差
 
 DRIFT-442-1
-状态：已通过 TASK-445 最小 lockfile remediation 解除，等待 TASK-442 更新后重新跑门禁。
+状态：已关闭；TASK-445 最小 lockfile remediation 已合并且 TASK-442 重跑全绿。
 
 - 触发器：#5（write scope）+ 依赖安全门禁。
 - 现象：`cargo deny check` 在未修改 `Cargo.lock` 的基线上命中
@@ -217,7 +217,7 @@ DRIFT-442-1
 
 ### 7. 遗留问题
 
-- `serde_json` advisory 修复后才能完成 merge gate。
+- `serde_json` advisory 已由 TASK-445 解除；本卡 merge gate 已完成。
 - TASK-443 仍负责 Host startup/task-end/shutdown coordinator、journal root 注入与 recovery gate。
 - TASK-444 仍负责真实 Host kill/restart、helper crash、`EXCEL.EXE=0` 人工在场验收。
 - provider/测试文件超过 600 行软阈值（773/837），hygiene 为 warning；public surface 未扩到 Host/Tool。
