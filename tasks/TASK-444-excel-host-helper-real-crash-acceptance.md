@@ -1,0 +1,187 @@
+# TASK-444 Excel Host/helper real crash acceptance
+
+- 状态：**Blocked**
+- 阶段：Stage 2 Excel T2.2 / human-present real crash acceptance
+
+---
+
+## write scope
+
+- `tasks/TASK-444-excel-host-helper-real-crash-acceptance.md`
+- `plans/stage-2-excel.md`
+- `PLAN.md`
+- `README.md`
+- `LEDGER.md`
+- `docs/PARKING_LOT.md`
+
+## 目标
+
+人类在场执行真实 Host kill/restart 与真实 helper crash，证明 Host restart 的 startup
+recovery sweep 能按 journal 和完整 identity 收敛 helper/Excel orphan，最终
+`EXCEL.EXE=0`，用户文件未被隐式覆盖，并保留 Open/Close/Quit hang、journal、
+incident 和完整验收证据。
+
+## In scope
+
+- 执行前确认当前没有任何 `EXCEL.EXE`；发现既有 Excel 时 fail-closed，不触碰用户工作簿。
+- 仅使用 helper 自己创建并持有 Excel application 的真实路径。
+- 真实终止 Host，确认 helper/journal 状态，再重启 Host 并观察 startup recovery sweep。
+- 真实终止 helper，确认 recovery 只在 helper 已退出且 Excel identity 完整匹配时终止 Excel。
+- 覆盖 Open、Close、Quit hang 的有界失败或 incident 证据。
+- 对验收前后文件 digest、journal、进程身份、incident 和最终 `EXCEL.EXE=0` 留下证据。
+
+## Out of scope
+
+- 不用 fake journal、手工拼装 Excel identity、test-only supervisor 或控制面 helper 冒充
+  helper-owned Excel crash acceptance。
+- 不操作用户真实工作簿；只允许人类明确指定的仓库外临时 `.xlsx`。
+- 不开放 production `tools.json`、ToolBus Excel save、rollback recipe 或 assembly Excel。
+- 不修改 ADR-0113、ADR-0114、ADR-0115、ADR-0116、ADR-0117 的已接受语义。
+- 不新增第三方依赖、crate、ErrorCode、协议 schema 或公共 API。
+
+## 必须遵守
+
+1. 任何既有 `EXCEL.EXE` 都视为所有权不明，立即停止。
+2. helper 必须独占并实际创建/持有 Excel；Host 不得代建 Excel 后把 identity 交给 helper 冒充 ownership。
+3. journal 必须来自真实 helper 的真实进程路径，不得手写或改写。
+4. 只有 helper 已退出且 journal 中完整 Excel identity 仍匹配时才允许进程树终止。
+5. 任何身份缺失、漂移、权限拒绝、超时或部分清理都保留 journal 并返回 incident。
+6. 验收失败不得被解释为 recovery success；不得为了通过而放宽断言。
+
+## 验收
+
+```powershell
+Get-Process -Name EXCEL -ErrorAction SilentlyContinue
+cargo test -p assistant-platform-windows --test excel_save_helper_binary test_excel_save_helper_binary_completes_control_only_shutdown -- --exact --nocapture
+cargo test -p assistant-platform-windows --test excel_save_helper_supervisor_binary test_supervisor_crash_before_clean_shutdown_retains_early_journals -- --exact --nocapture
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo deny check
+cargo run -p xtask -- card-check
+cargo run -p xtask -- docscan
+cargo run -p xtask -- check-ledger
+git diff --check
+```
+
+预期：只有真实 helper 自有 Excel 路径完成后，才能记录 Host kill/restart、helper crash、
+Open/Close/Quit hang、incident、文件 digest 不变和最终 `EXCEL.EXE=0` 的真实证据。
+
+## DoD
+
+- [ ] 执行前与执行后均有真实 `EXCEL.EXE` 采样，最终为 0。
+- [ ] Host kill 后重启执行 startup recovery sweep，helper/Excel orphan 按 identity 收敛。
+- [ ] helper crash 后 journal 保留，recovery 只在完整 identity 匹配时终止 Excel。
+- [ ] Open、Close、Quit hang 均有有界失败或 incident 证据。
+- [ ] 用户工作簿未被隐式覆盖，文件 digest 与 shadow/journal 证据可复核。
+- [ ] 未使用 fake journal、手工 identity 或 test-only supervisor 冒充真实验收。
+- [ ] production `tools.json`、ToolBus、rollback、assembly 与 COM save 保持关闭。
+- [ ] 全部验收命令、PR/CI/merge/main CI 证据完成。
+
+## 依赖
+
+- ADR-0113、ADR-0117 Accepted。
+- TASK-436、TASK-442、TASK-443 Done。
+- 缺失前置：helper-owned Excel open 契约与实现，当前由 `DRIFT-444-1` 阻塞。
+
+---
+
+## 执行记录
+
+### 1. 约束回执
+
+```text
+【任务】TASK-444 Excel Host/helper real crash acceptance
+【目标】人类在场验证真实 Host kill/restart、helper crash、orphan 收敛与 EXCEL.EXE=0
+【write scope】仅：本卡、Stage 2、PLAN、README、LEDGER、PARKING_LOT
+【铁律】既有 Excel 即停；只认 helper 自有 Excel；identity 完整匹配才终止；证据不得伪造
+【禁止】不操作用户工作簿；不开放 production surface；不手写 journal/identity；不放宽断言
+【验收】真实进程/digest/journal 证据 + 专项/workspace/fmt/clippy/deny/治理门禁
+【依赖】ADR-0113/0117 Accepted；TASK-436/442/443 Done；前置契约当前缺失
+【疑问】helper-owned Excel open 的身份由谁产生；默认建议见 DRIFT-444-1 选项 A
+```
+
+### 2. 已执行的真实基线
+
+- 执行前 `Get-Process -Name EXCEL -ErrorAction SilentlyContinue` 无输出，确认没有既有
+  `EXCEL.EXE`。
+- 真实 helper binary control-only loop：
+  `cargo test -p assistant-platform-windows --test excel_save_helper_binary test_excel_save_helper_binary_completes_control_only_shutdown -- --exact --nocapture`
+  -> `1 passed; 0 failed; 5 filtered out`。
+- 真实 helper crash-before-clean-shutdown：
+  `cargo test -p assistant-platform-windows --test excel_save_helper_supervisor_binary test_supervisor_crash_before_clean_shutdown_retains_early_journals -- --exact --nocapture`
+  -> `1 passed; 0 failed; 21 filtered out`。
+- 上述证据只证明控制面 helper 和 early journal 行为，不证明 helper 持有真实 Excel，
+  因此不能代替本卡的 Excel orphan 验收。
+- `cargo fmt --all --check` -> exit 0。
+- `cargo clippy --all-targets -- -D warnings` -> exit 0；仅有仓库既有
+  `clippy::assert_is_empty` unknown-lint warning。
+- `cargo test --workspace` -> exit 0；workspace 单元/集成测试和 doctest 全部通过。
+- `cargo deny check` -> exit 0；advisories / bans / licenses / sources 均 ok。
+- `card-check` 0E/612W、`docscan` 0E/183W、`check-ledger` 0E/0W、`refscan`
+  0E/0W、`hygiene` 0E/286W、`adr-index` 0E/0W、`memory-counts` 0E/1W，均为 PASSED。
+
+### 3. DRIFT-444-1：helper-owned Excel open 契约冲突
+
+- 现象：`docs/spec/excel-t22-production-save-workflow.md` §4 和 ADR-0114 D3 要求
+  `open_writable` 请求携带完整 `excel_identity`；ADR-0113 D2 又规定每个 helper
+  最多拥有一个 Excel application，Host 不得直接接触 COM。
+- 当前实现：`ControlSession::accept` 接受客户端提供的 Excel identity 并发布
+  `writing` journal；`assistant-excel-save-helper` 的 server loop 不创建 Excel、不调用
+  COM，只执行控制状态机。`excel_com_runner_write.rs` 的真实 writable COM 路径仍是
+  `#[cfg(test)]` 验收代码。
+- 影响：Host 在 helper 尚未创建 Excel 时不可能知道真实 Excel identity。若继续按当前
+  payload 验收，只能是 Host 代建 Excel 后把 identity 交给 helper，违反 helper ownership；
+  或是手工构造 identity，违反证据真实性。
+- 已停工作：未启动 Excel，未生成 journal，未执行 Host kill/restart，未把控制面 helper
+  测试冒充本卡通过。
+
+建议选项：
+
+- **A（推荐）**：新增 Accepted ADR/spec 澄清。`open_writable` 请求只带 workbook path；
+  helper 自己创建/打开 Excel，捕获完整 identity，先持久化 `writing`，再在响应中返回
+  identity。Host 只消费响应，不提供 identity。
+- **B（不推荐）**：Host 创建 Excel 后把 identity 交给 helper。该方案违反 ADR-0113 D2
+  的 helper ownership，并扩大 Host 的 COM 责任。
+- **C（不推荐）**：允许手工/journal 外部注入 identity 做验收。该方案无法证明真实
+  helper ownership，不能作为 production gate 证据。
+
+### 4. DoD 核对
+
+- [x] 执行前真实采样并确认 `EXCEL.EXE=0`。
+- [x] 真实 helper control-only 与 crash-before-clean-shutdown 基线测试通过。
+- [ ] Host kill/restart、startup recovery sweep 与 Excel orphan 收敛未执行。
+- [ ] Open、Close、Quit hang 未执行。
+- [ ] 用户文件 digest 与完整 incident/journal 证据未取得。
+- [x] 未使用 fake journal、手工 identity 或 test-only supervisor 冒充真实验收。
+- [x] production `tools.json`、ToolBus、rollback、assembly 与 COM save 保持关闭。
+- [x] 本地 fmt/clippy/workspace/deny 与 docs/governance gates 通过。
+- [ ] PR/CI/merge/main CI 证据完成。
+
+### 5. 偏差
+
+- 本轮为人类在场的验收准备，未执行需要 helper-owned Excel 的真实 crash。
+- 当前会话已出现 3 次 Bash 工具选择（2 次成功、1 次被 PreToolUse fail-closed 阻止）；
+  最终 evidence 阶段必须用 rollout audit 复核并如实记录。
+
+### 6. 新增长期记忆
+
+- 无。契约冲突先由 `DRIFT-444-1` 和 `PL-121` 承接；Accepted ADR 前不得写成长效实现事实。
+
+### 7. 遗留问题与下一步
+
+- 人类先裁决 `DRIFT-444-1`。推荐采用选项 A，并以独立 governance card 将 ADR/spec
+  澄清转为 Accepted。
+- Accepted 后先实现真实 helper-owned Excel open/identity response，再回到 TASK-444
+  执行人类在场 Host kill/restart、helper crash、hang 与 `EXCEL.EXE=0` 验收。
+
+### 8. 外部证据
+
+- 当前 branch：`codex/task-444-real-crash-acceptance`。
+- 本卡只记录 Blocked 基线；PR/CI/merge/main CI 在提交后回填。
+
+### 9. 给审阅者的关注点
+
+- 是否同意 `open_writable` 的 Excel identity 必须由 helper 产生并在响应中返回。
+- 是否确认 Host 代建 Excel 或外部注入 identity 均不得作为 production gate 证据。
+- 在 ADR/spec 接受前，TASK-444 必须保持 Blocked，不能以控制面 helper 测试代替验收。
