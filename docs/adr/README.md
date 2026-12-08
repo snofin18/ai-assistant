@@ -137,8 +137,9 @@
 | **0115** | `0115-local-control-payload-channel.md` | **Accepted** | 在既有认证 handshake 与 framing 后，经 `local_control.excel_save_helper_v1` capability 协商启用封闭 `LocalControlRequest` / `LocalControlResponse`；首个 channel 仅 `excel_save_helper_v1`，`request_id` 为唯一请求关联。不复用 ToolEnvelope/UI 信封、不暴露 raw transport、不允许任意 JSON 隧道。2026-12-02 人类批准，TASK-430 实现 carrier；Host/helper 控制环仍由后续卡交付（TASK-429 / TASK-430） |
 | **0116** | `0116-excel-helper-control-only-shutdown.md` | **Accepted** | 解决 `DRIFT-431-1`：仅在 `open + excel_identity=null + open_writable_attempted=false` 时允许 control-only clean shutdown；helper 不发布伪造 terminal、不删除 journal，只返回 `control_closed` 后退出；post-exit supervisor/recovery 在 helper exited + identity match 后清理，部分删除只报 Incident（2026-12-03 TASK-431 / TASK-433） |
 | **0117** | `0117-production-recovery-boundary.md` | **Accepted** | production recovery 采用应用中立的 `RecoveryProvider` + Host-owned coordinator：platform 只做 journal/identity/process-tree/cleanup，Host 只做调用时机、门禁顺序和稳定 incident；journal root 显式注入，task-end 失败不得释放 anchor/shadow/approval；2026-12-07 人类明确接受，TASK-441 至 TASK-444 依次实现（TASK-440 / TASK-441） |
+| **0118** | `0118-excel-helper-owned-open-identity.draft.md` | **Draft** | 解决 `DRIFT-444-1`：`open_writable` 请求只携带 workbook path，由 helper 自己创建/打开 Excel、捕获完整 identity、先持久化 `writing` journal 再返回 identity；Host 代建、手工 identity、PID-only 与进程差集推断均拒绝。ADR 接受前 TASK-444 保持 Blocked（TASK-446） |
 
-**下一个可用编号：0118**（= §1 与 §2 已用最大号 **0117** + 1；由 `cargo run -p xtask -- adr-index`
+**下一个可用编号：0119**（= §1 与 §2 已用最大号 **0118** + 1；由 `cargo run -p xtask -- adr-index`
 的 `adr/next-number-wrong` 规则机器校验，写错即红灯）。
 
 **0027 不是新的可用号** —— 它已被“`#[allow]` 的唯一合法位置”这条决策占用；该号现已由
