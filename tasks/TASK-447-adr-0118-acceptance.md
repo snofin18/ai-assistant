@@ -1,6 +1,6 @@
 # TASK-447 ADR-0118 acceptance and workflow spec alignment
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / governance acceptance
 
 ---
@@ -118,6 +118,9 @@ git diff --check
 - `docscan`：820 files，0E/183W，PASSED。
 - `hygiene`：563 files，0E/286W，PASSED。
 - `git diff --check` clean。
+- implementation PR #1006 checks 11/11 success。
+- merge `14b9c4c686e55a778332a2be194a12b905ba6e70`。
+- post-merge main CI run `48012403614` success。
 
 ### 4. DoD 核对
 
@@ -125,11 +128,13 @@ git diff --check
 - [x] workflow spec 的 `open_writable` 请求/响应与 journal 顺序已同步。
 - [x] `PL-121` 闭环，TASK-444 / TASK-446 追加裁决记录。
 - [x] TASK-444 仍 Blocked，生产面未开放。
-- [ ] 全部门禁、PR/CI/merge/main CI 证据完成。
+- [x] 全部门禁、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
-- 无。
+- 严格 shell 审计快照：`bash=15 / cmd=0 / missing=0 / unknown=1`。其中包含
+  文件读取、Git 查询和一次无效 shell alias；这些偏差不影响验收内容，也没有把
+  未执行命令写成通过。
 
 ### 6. 新增长期记忆
 
@@ -143,7 +148,10 @@ git diff --check
 ### 8. 外部证据
 
 - 当前 branch：`codex/task-447-adr-0118-acceptance`。
-- PR/CI/merge/main CI 在提交后回填。
+- implementation PR：#1006；checks 11/11 success。
+- merge commit：`14b9c4c686e55a778332a2be194a12b905ba6e70`。
+- post-merge main CI：`48012403614` success。
+- Done evidence PR 在本次记录提交后创建；本行不递归记录自身证据 PR。
 
 ### 9. 给审阅者的关注点
 
