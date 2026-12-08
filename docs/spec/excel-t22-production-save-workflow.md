@@ -1,6 +1,6 @@
 # spec: Excel T2.2 production save helper workflow
 
-> 状态：**Accepted**（2026-11-30，TASK-421；依赖 ADR-0113 Accepted；人类明确批准）
+> 状态：**Accepted**（2026-11-30，TASK-421；2026-12-08 人类批准 ADR-0118 对 `open_writable` helper-owned identity 的澄清；依赖 ADR-0113 / ADR-0118 Accepted）
 > 定位：production save helper process 的已接受实现契约，不代表 helper 已实现。
 > 禁止在实现卡、真实崩溃验收和 production gate 完成前填写 production `tools.json`、ToolBus 或 assembly。
 
@@ -113,9 +113,26 @@ result_summary
 | `starting` / `open` | 允许 `null` 或完整 object |
 | `writing` / `saved` / `closing` / `terminal` | 必须完整 object |
 
-`null` 只表示 Excel 尚未完成身份验证，不表示没有 owned Excel。`open_writable`
-必须携带与 `start_session` 相同的 workbook path 和完整 Excel identity；只有
-成功发布 `writing` journal 后才进入可写状态。
+`null` 只表示 Excel 尚未完成身份验证，不表示没有 owned Excel。
+
+`open_writable` 请求只携带与 `start_session` 相同的本地绝对 `workbook_path`，
+不得携带 `excel_identity`、PID、creation FILETIME、executable path 或 COM member。
+helper 必须：
+
+1. 在任何 Excel 创建前复核 helper identity、task/session、deadline、path 和 phase；
+2. 拒绝任何既有或所有权不明的 `EXCEL.EXE`；
+3. 由 helper 自己创建/打开 Excel；
+4. 从真实进程句柄捕获完整 Excel identity；
+5. 先成功发布完整 `writing` journal；
+6. 再返回 correlated `accepted` response，并携带同一 `excel_identity`。
+
+Host 不得创建 Excel、选择既有 Excel、手工注入 identity，或用 PID-only / 进程差集推断
+ownership。`writing` journal 发布失败、identity 捕获失败或 response 发送失败时不得
+进入可写状态；helper 必须关闭并有界 reap 本次 owned Excel，cleanup 失败保留证据并
+返回 incident。
+
+成功 response 的 identity 必须与最先发布的 `writing` journal 完全一致。Host 只消费
+该响应，不把 identity 作为后续请求的授权凭据。
 
 硬边界：
 
@@ -138,8 +155,9 @@ starting
   -> terminal
 ```
 
-`starting/open` 可在 Excel 尚未创建或完成身份验证时发布 journal；进入 `writing`
-前必须由 `open_writable` 补齐并验证完整 Excel identity。
+`starting/open` 可在 Excel 尚未创建或完成身份验证时发布 journal。进入 `writing`
+前，`open_writable` 必须由 helper 创建 Excel、捕获完整 identity，并成功持久化
+`writing` journal；随后 helper 才返回带 identity 的成功 response。
 
 ### 5.1 Control-only clean shutdown
 

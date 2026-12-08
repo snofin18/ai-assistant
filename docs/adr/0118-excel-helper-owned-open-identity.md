@@ -1,10 +1,10 @@
 # ADR-0118: Excel helper-owned writable open identity
 
-状态：**Draft（待人类批准）**　日期：2026-12-08
+状态：**Accepted（2026-12-08 人类明确批准）**　日期：2026-12-08
 Clarifies：ADR-0113、ADR-0114、ADR-0115
-Supersedes：ADR-0114 D3 only（若本 ADR 获接受）
+Supersedes：ADR-0114 D3 only（ADR-0118 接受后生效）
 Superseded by：—
-关联：TASK-444、`DRIFT-444-1`、`PL-121`、TASK-446
+关联：TASK-444、`DRIFT-444-1`、`PL-121`、TASK-446、TASK-447
 落点：`docs/spec/excel-t22-production-save-workflow.md`
 
 ## 背景
