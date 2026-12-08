@@ -143,3 +143,10 @@ Blocked/Open，直到人类接受 ADR。
 - `open_writable` 请求是否应完全移除 Host-supplied `excel_identity`。
 - helper 是否必须在返回成功前持久化完整 `writing` journal。
 - Host 代建、PID-only、scan 差集或手工 identity 是否全部保持禁用。
+
+### 10. 后续裁决记录（2026-12-08）
+
+- 人类明确批准 ADR-0118。
+- TASK-447 已将 ADR 文件从 `.draft.md` 更名为正式 `.md`，registry 状态改为
+  **Accepted**，并同步 workflow spec 与 decisions。
+- 本卡是 Draft 起草交付，ADR 的实际接受由 TASK-447 承接；TASK-444 仍保持 Blocked。

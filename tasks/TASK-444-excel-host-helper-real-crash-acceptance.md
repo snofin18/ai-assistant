@@ -192,3 +192,12 @@ Open/Close/Quit hang、incident、文件 digest 不变和最终 `EXCEL.EXE=0` �
 - 是否同意 `open_writable` 的 Excel identity 必须由 helper 产生并在响应中返回。
 - 是否确认 Host 代建 Excel 或外部注入 identity 均不得作为 production gate 证据。
 - 在 ADR/spec 接受前，TASK-444 必须保持 Blocked，不能以控制面 helper 测试代替验收。
+
+### 10. DRIFT-444-1 Resolved（2026-12-08）
+
+- 人类明确批准 ADR-0118；TASK-447 已把 `open_writable` 改为 helper-owned identity
+  的 Accepted 契约。
+- `DRIFT-444-1` 的契约冲突已裁决，`PL-121` 可闭环。
+- 本卡继续保持 **Blocked**：下一步必须先实现真实 helper-owned Excel create/open、
+  identity capture、`writing` journal 与 identity response，再执行人类在场的 Host
+  kill/restart、helper crash、hang、digest 与最终 `EXCEL.EXE=0` 验收。

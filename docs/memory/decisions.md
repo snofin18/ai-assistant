@@ -376,3 +376,7 @@
 ## 2026-12-07 追加（ADR-0117，Accepted）
 
 - [2026-12-07][DECISION][src:ADR-0117 Accepted；TASK-440 / TASK-441] **人类明确接受 ADR-0117 recovery boundary**：`assistant-platform-api` 可以按 Accepted contract 新增应用中立的 `RecoveryProvider` 与 bounded request/receipt data types；Windows private adapter、Host startup/task-end/shutdown coordinator、显式 journal root 注入和真实 Host/helper crash acceptance 仍按 TASK-441 至 TASK-444 分卡执行。workflow spec 的 recovery boundary 澄清随之生效，但 production `tools.json`、ToolBus Excel surface、rollback 与 assembly 继续关闭，直到全部实现卡、真实验收和独立 review 完成。
+
+## 2026-12-08 追加（ADR-0118，Accepted）
+
+- [2026-12-08][DECISION][src:ADR-0118 Accepted；TASK-446 / TASK-447] **人类批准 helper-owned Excel writable open identity**：`open_writable` 请求只携带与 `start_session` 相同的本地绝对 `workbook_path`，不得携带 Excel identity、PID、creation FILETIME、executable path 或 COM member。helper 必须在任何创建前复核 session/deadline/path/phase，拒绝既有或所有权不明的 `EXCEL.EXE`，由 helper 自己创建/打开 Excel，从真实进程句柄捕获完整 identity，先成功持久化完整 `writing` journal，再返回携带同一 `excel_identity` 的 correlated accepted response。Host 不得创建 Excel、选择既有 Excel、手工注入 identity，或用 PID-only / 进程差集推断 ownership。journal/recovery 的 phase-specific identity 规则不变；identity 捕获、journal 发布或 response 发送失败不得进入可写状态，必须关闭并有界 reap owned Excel，cleanup 失败保留证据并返回 incident。workflow spec 已由 TASK-447 同步；真实 helper 实现、Host/helper crash `EXCEL.EXE=0` 验收与 production surface 仍归后续卡，TASK-444 在实现验收完成前保持 Blocked。
