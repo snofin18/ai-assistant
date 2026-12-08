@@ -156,13 +156,15 @@ Open/Close/Quit hang、incident、文件 digest 不变和最终 `EXCEL.EXE=0` �
 - [x] 未使用 fake journal、手工 identity 或 test-only supervisor 冒充真实验收。
 - [x] production `tools.json`、ToolBus、rollback、assembly 与 COM save 保持关闭。
 - [x] 本地 fmt/clippy/workspace/deny 与 docs/governance gates 通过。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
 - 本轮为人类在场的验收准备，未执行需要 helper-owned Excel 的真实 crash。
-- 当前会话已出现 3 次 Bash 工具选择（2 次成功、1 次被 PreToolUse fail-closed 阻止）；
-  最终 evidence 阶段必须用 rollout audit 复核并如实记录。
+- Strict rollout audit（`-LastTurns 1 -AllowGrowth`）：主工作 turn 为
+  `powershell=146 / bash=13 / cmd=0 / missing=0 / unknown=0`；evidence
+  修订前的 continuation 为 `powershell=6 / bash=1 / cmd=0 / missing=0 /
+  unknown=0`。两段相关 turn 合计 `bash=14`，不把该偏差解释为已消除。
 
 ### 6. 新增长期记忆
 
@@ -178,7 +180,12 @@ Open/Close/Quit hang、incident、文件 digest 不变和最终 `EXCEL.EXE=0` �
 ### 8. 外部证据
 
 - 当前 branch：`codex/task-444-real-crash-acceptance`。
-- 本卡只记录 Blocked 基线；PR/CI/merge/main CI 在提交后回填。
+- implementation / evidence PR：[#1002](https://github.com/snofin18/ai-assistant/pull/1002)，
+  checks 11/11 success。
+- merge：`4f17e97bdd1fb31cc212482211b434821f10de80`。
+- post-merge main CI：`47994297938` success。
+- 本卡继续保持 **Blocked**；merged PR 只交付真实阻塞证据，不代表 helper-owned Excel
+  crash acceptance 已完成。
 
 ### 9. 给审阅者的关注点
 
