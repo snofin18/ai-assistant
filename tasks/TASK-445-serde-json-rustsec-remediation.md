@@ -1,6 +1,6 @@
 # TASK-445 serde_json RustSec remediation
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 / dependency security remediation
 
 ---
@@ -75,7 +75,7 @@ git diff --check
 - [ ] `Cargo.lock` 之外没有依赖声明变化，未放宽 deny。
 - [ ] `cargo deny check` 全绿，两条 RustSec advisory 消失。
 - [ ] fmt、clippy、workspace tests、arch、schema/codegen、文档门禁和 replay 全绿。
-- [ ] PR 合并并记录 merge / checks / post-merge main CI。
+- [x] PR 合并并记录 merge / checks / post-merge main CI。
 
 ## 依赖
 
@@ -143,11 +143,15 @@ git diff --check
 
 ### 7. 遗留问题与下一步
 
-- 合并后重跑 PR #993-#997，整理重复 round 文件，再释放批次锁并清理 5 个 automation。
+- 本卡已完成；PR #993 已恢复并合并。2026-12-07 的重复 round 文件、锁和
+  5 个 automation 由独立 closeout PR 收口。
 
 ### 8. 外部证据
 
-- implementation PR：待创建。
+- implementation PR：#998，checks 22（21 success + 1 skipped），merge
+  `0b466fbd7809f891aab983c38cc7f07646d07099`。
+- post-merge main CI：`47959151017` success（10 success + 1 skipped）。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
