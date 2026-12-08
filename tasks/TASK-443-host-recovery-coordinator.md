@@ -1,6 +1,6 @@
 # TASK-443 Host recovery coordinator
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Host recovery coordinator
 
 ---
@@ -89,7 +89,7 @@ ToolBus、`tools.json`、rollback、assembly Excel、COM 与真实崩溃面零�
 - [ ] 稳定 incident 保留既有 ErrorCode、stage 与 unclean receipt。
 - [ ] recovery gate 覆盖 active execution、recovery、release 的互斥。
 - [ ] 专项、agent-core、workspace、deny、docs/governance 门禁全绿。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ## 依赖
 
@@ -165,7 +165,10 @@ ToolBus、`tools.json`、rollback、assembly Excel、COM 与真实崩溃面零�
 
 ### 8. 外部证据
 
-- implementation PR：待创建。
+- implementation PR：#1000，checks 22（21 success + 1 skipped），merge
+  `0ce15f9f91c889c5432a50c9cc46b7653d4be72c`。
+- post-merge main CI：`47978874289` success（10 success + 1 skipped）。
+- evidence PR：本 branch / PR，按约定不递归记录自身 merge 与 main CI。
 
 ### 9. 给审阅者的关注点
 
