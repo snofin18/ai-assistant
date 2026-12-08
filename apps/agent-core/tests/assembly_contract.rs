@@ -27,6 +27,10 @@ use assistant_model_gateway::{
     ModelId, ModelProvider, ModelResult, ModelRouter, NoJitter, Pricing, ProviderCapabilities,
     ProviderFeatures, RetryPolicy, SystemMonotonicClock, ThreadSleeper, TokenCount, Usage,
 };
+#[cfg(windows)]
+use assistant_platform_api::{
+    PlatformResult, RecoveryMode, RecoveryProvider, RecoveryReceipt, RecoveryRequest, Timeout,
+};
 use assistant_platform_windows::WindowsPlatform;
 use assistant_policy::RuleSet;
 use assistant_protocol::{ErrorCode, RiskLevel, ToolEffect, ToolReversibility};
@@ -154,6 +158,27 @@ impl ToolHandler for EchoTool {
     }
 }
 
+#[cfg(windows)]
+struct RecordingRecoveryProvider {
+    requests: Arc<Mutex<Vec<RecoveryMode>>>,
+}
+
+#[cfg(windows)]
+impl RecoveryProvider for RecordingRecoveryProvider {
+    fn sweep(
+        &self,
+        request: RecoveryRequest,
+    ) -> impl std::future::Future<Output = PlatformResult<RecoveryReceipt>> + Send {
+        let requests = Arc::clone(&self.requests);
+        async move {
+            if let Ok(mut calls) = requests.lock() {
+                calls.push(request.mode().clone());
+            }
+            RecoveryReceipt::new(Vec::new(), Vec::new())
+        }
+    }
+}
+
 struct TestDirectory {
     path: PathBuf,
 }
@@ -244,6 +269,67 @@ async fn test_host_assembly_constructs_all_components() -> Result<(), Box<dyn st
             .is_err()
     );
     host.shutdown().await?;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_host_assembly_runs_startup_and_shutdown_recovery()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TestDirectory::new("recovery-coordinator")?;
+    let provider: Arc<dyn ModelProvider> = Arc::new(NoopProvider::new()?);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recovery_provider = Arc::new(RecordingRecoveryProvider {
+        requests: Arc::clone(&requests),
+    });
+    let input = base_input(&directory, Arc::clone(&provider))?
+        .with_session_store(Arc::new(MemorySessionStore::new()) as Arc<dyn SessionStore>)
+        .with_memory_retriever(Arc::new(EmptyRetriever))
+        .with_app_map_reader(Arc::new(EmptyReader))
+        .with_tool_registry(test_registry()?)
+        .with_recovery_provider(
+            recovery_provider,
+            directory.path().join("recovery"),
+            Timeout::from_millis(1_000),
+        )
+        .with_durability(assistant_audit::Durability::Immediate);
+
+    let host = HostAssembly::new(input).assemble().await?;
+    assert!(host.startup_recovery().is_some());
+    assert!(host.has_recovery());
+    assert!(host.shutdown_with_recovery().await.is_ok());
+    let Ok(calls) = requests.lock() else {
+        unreachable!("recovery request recorder poisoned")
+    };
+    assert_eq!(
+        calls.as_slice(),
+        [RecoveryMode::Startup, RecoveryMode::Startup]
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_host_assembly_rejects_relative_recovery_root()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TestDirectory::new("recovery-relative-root")?;
+    let provider: Arc<dyn ModelProvider> = Arc::new(NoopProvider::new()?);
+    let recovery_provider = Arc::new(RecordingRecoveryProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let input = base_input(&directory, provider)?.with_recovery_provider(
+        recovery_provider,
+        PathBuf::from("relative-recovery-root"),
+        Timeout::from_millis(1_000),
+    );
+    let result = HostAssembly::new(input).assemble().await;
+    assert!(matches!(
+        result,
+        Err(HostAssemblyError::InvalidConfiguration {
+            field: "recovery",
+            ..
+        })
+    ));
     Ok(())
 }
 

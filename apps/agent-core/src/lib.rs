@@ -44,6 +44,7 @@ mod production;
 mod production_policy;
 mod production_run;
 pub mod production_support;
+mod recovery;
 mod reserved_invoker;
 mod runtime;
 mod runtime_binding;
@@ -69,8 +70,10 @@ pub use blob_sink::StorageBlobSink;
 pub use error::HostAssemblyError;
 pub use production::{
     AdapterKind, ProductionConfig, ProductionError, ProductionHost, assemble_production_host,
+    assemble_production_host_with_recovery,
 };
 pub use production_run::{PendingRuntimeApproval, ProductionRun};
+pub use recovery::{RecoveryIncident, RecoveryStage};
 pub use reserved_invoker::ReservedRuntimeInvoker;
 pub use runtime::{
     EnvelopeObservationCollector, ObservationCollector, RuntimeExecutionError, RuntimeExecutor,
