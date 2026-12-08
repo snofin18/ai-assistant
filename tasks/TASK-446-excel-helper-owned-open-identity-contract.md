@@ -1,6 +1,6 @@
 # TASK-446 Excel helper-owned open identity contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / governance ADR draft
 
 ---
@@ -66,7 +66,7 @@ Blocked/Open，直到人类接受 ADR。
 - [ ] 至少比较三种方案，并明确拒绝 Host 代建与手工 identity。
 - [ ] ADR registry 与下一个可用编号一致。
 - [ ] TASK-444 / `PL-121` 在 ADR 接受前保持未完成。
-- [ ] 全部治理门禁、PR/CI/merge/main CI 证据完成。
+- [x] 全部治理门禁、PR/CI/merge/main CI 证据完成。
 
 ## 依赖
 
@@ -106,6 +106,7 @@ Blocked/Open，直到人类接受 ADR。
 - `hygiene`：563 files，0E/286W，PASSED。
 - `memory-counts`：10 files，0E/1W（既有 paint archive 警告），PASSED。
 - `check-ledger`：0E/0W，PASSED；`git diff --check` clean。
+- PR #1004 checks 11/11 success；post-merge main CI `48003934054` success。
 
 ### 4. DoD 核对
 
@@ -131,7 +132,11 @@ Blocked/Open，直到人类接受 ADR。
 ### 8. 外部证据
 
 - 当前 branch：`codex/task-446-helper-owned-open-identity`。
-- PR/CI/merge/main CI 在提交后回填。
+- implementation PR：[#1004](https://github.com/snofin18/ai-assistant/pull/1004)，
+  checks 11/11 success。
+- merge：`6d644d4007b7419369e7a455be9dca84ceea1ab2`。
+- post-merge main CI：`48003934054` success。
+- ADR-0118 仍为 **Draft**；本卡完成的是“写出可裁决方案”，不是接受方案。
 
 ### 9. 给审阅者的关注点
 
