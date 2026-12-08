@@ -73,6 +73,14 @@ mod com;
 pub mod excel_com_runner;
 #[cfg(any(windows, test))]
 pub(crate) mod excel_process;
+#[cfg(windows)]
+mod excel_save_helper_recovery_identity;
+#[cfg(windows)]
+mod excel_save_helper_recovery_provider;
+#[cfg(windows)]
+mod excel_save_helper_recovery_runtime;
+#[cfg(windows)]
+pub use excel_save_helper_recovery_provider::WindowsRecoveryProvider;
 #[cfg(all(test, windows))]
 #[path = "excel_save_helper_control.rs"]
 mod excel_save_helper_control;

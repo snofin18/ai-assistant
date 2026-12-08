@@ -3,7 +3,7 @@
 pub mod errors;
 mod http;
 mod json;
-#[cfg(test)]
+#[cfg(any(windows, test))]
 pub(crate) use json::{JsonValue, parse};
 #[cfg(all(test, windows))]
 pub(crate) use json::{empty_object, encode, object, string, unsigned};

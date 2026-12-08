@@ -158,6 +158,8 @@ fn test_recovery_journal_rejects_identity_and_schema_drift() {
     assert!(parse_recovery_journal(bad_workbook.as_bytes(), 100).is_err());
     let remote_workbook = encoded.replace(r"C:\\work\\book.xlsx", r"\\\\server\\share\\book.xlsx");
     assert!(parse_recovery_journal(remote_workbook.as_bytes(), 100).is_err());
+    let parent_workbook = encoded.replace(r"C:\\work\\book.xlsx", r"C:\\work\\..\\book.xlsx");
+    assert!(parse_recovery_journal(parent_workbook.as_bytes(), 100).is_err());
 
     let bad_request = encoded.replace("\"request_id\":\"open\"", "\"request_id\":\"bad!id\"");
     assert!(parse_recovery_journal(bad_request.as_bytes(), 100).is_err());
@@ -459,6 +461,35 @@ fn test_recovery_journal_root_is_hard_bounded() -> PlatformResult<()> {
         ));
     };
     assert_eq!(error.code(), ErrorCode::Fatal);
+    Ok(())
+}
+
+#[test]
+fn test_recovery_mode_accepts_expired_journal_for_startup_sweep() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let encoded = encode_recovery_journal_for_tests(&recovery_journal());
+    write_journal(&root.path, 0, encoded.as_bytes())?;
+
+    assert!(parse_recovery_journal_for_recovery(encoded.as_bytes(), 200).is_ok());
+    assert_eq!(
+        load_recovery_journal_files_for_recovery(&root.path, 200)?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn test_recovery_loader_allows_multiple_files_per_family_within_bound() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let encoded = encode_recovery_journal_for_tests(&recovery_journal());
+    for index in 0..9 {
+        write_journal(&root.path, index, encoded.as_bytes())?;
+    }
+
+    assert_eq!(
+        load_recovery_journal_files_for_recovery(&root.path, 100)?.len(),
+        9
+    );
     Ok(())
 }
 
