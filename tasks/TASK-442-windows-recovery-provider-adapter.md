@@ -1,6 +1,6 @@
 # TASK-442 Windows recovery provider adapter
 
-- 状态：**Blocked**
+- 状态：**Review**
 - 阶段：Stage 2 Excel T2.2 / Windows recovery provider
 
 ---
@@ -167,6 +167,9 @@ rollback、protocol schema 或 Excel/COM 生产面。
   （保留仓库既有 warning 基线）。
 - `cargo deny check`：**FAILED**，`serde_json 1.0.151` 命中
   `RUSTSEC-2026-0649` / `RUSTSEC-2026-0650`，要求升级到 `>=1.0.157`。
+- TASK-445 已获人类授权并在 PR #998 中仅更新 `Cargo.lock` 到
+  `serde_json 1.0.157`；merge `0b466fb`，post-merge main CI `47959151017`
+  success。TASK-442 分支已合入该 main，待本轮完整重跑后更新最终 head/CI。
 - implementation PR [#993](https://github.com/snofin18/ai-assistant/pull/993)
   draft，base `main`，head `c6b4b9aec536c71e15876993aefa4d3c7b834862`，
   `MERGEABLE` / `UNSTABLE`。push run `47798593984` 与 pull run `47798603226`
@@ -188,6 +191,7 @@ rollback、protocol schema 或 Excel/COM 生产面。
 ### 5. 偏差
 
 DRIFT-442-1
+状态：已通过 TASK-445 最小 lockfile remediation 解除，等待 TASK-442 更新后重新跑门禁。
 
 - 触发器：#5（write scope）+ 依赖安全门禁。
 - 现象：`cargo deny check` 在未修改 `Cargo.lock` 的基线上命中
