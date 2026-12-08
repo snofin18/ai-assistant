@@ -15,7 +15,9 @@ use assistant_core::{
 use assistant_model_gateway::{
     JitterSource, ModelGateway, ModelProvider, ModelRouter, MonotonicClock, RetryPolicy, Sleeper,
 };
-use assistant_platform_api::{UiAutomationProvider, WindowProvider};
+use assistant_platform_api::{
+    RecoveryProvider, RecoveryReceipt, Timeout, UiAutomationProvider, WindowProvider,
+};
 use assistant_policy::RuleSet;
 use assistant_storage::{
     Clock, Database, MIGRATIONS as STORAGE_MIGRATIONS, MigrationSet, StoragePaths,
@@ -24,6 +26,7 @@ use assistant_tool_bus::{MountReport, MountSelection, ToolBus, ToolBusConfig, To
 
 use crate::HostAssemblyError;
 use crate::adapters::{AuditSink, DatabaseHandle, StorageSessionClock, StorageToolClock};
+use crate::recovery::RecoveryDependency;
 use crate::storage_session_store::StorageSessionStore;
 
 /// Inputs required to assemble one Host.
@@ -50,6 +53,7 @@ pub struct HostAssemblyInput<P> {
     durability: Durability,
     tool_session_id: String,
     platform: P,
+    recovery: Option<RecoveryDependency>,
 }
 
 impl<P> HostAssemblyInput<P>
@@ -79,6 +83,7 @@ where
             durability: Durability::default(),
             tool_session_id: "assistant-host".to_owned(),
             platform,
+            recovery: None,
         }
     }
 
@@ -191,6 +196,30 @@ where
         self.tool_session_id = session_id.into();
         self
     }
+
+    /// Injects the application-neutral recovery provider and explicit journal root.
+    #[must_use]
+    pub fn with_recovery_provider<R>(
+        mut self,
+        provider: Arc<R>,
+        journal_root: impl Into<PathBuf>,
+        timeout: Timeout,
+    ) -> Self
+    where
+        R: RecoveryProvider + 'static,
+    {
+        self.recovery = Some(RecoveryDependency::new(
+            provider,
+            journal_root.into(),
+            timeout,
+        ));
+        self
+    }
+
+    pub(crate) fn with_recovery_dependency(mut self, recovery: RecoveryDependency) -> Self {
+        self.recovery = Some(recovery);
+        self
+    }
 }
 
 /// Host assembled by the binary layer.
@@ -207,6 +236,8 @@ pub struct HostComponents<P> {
     audit: AuditSink,
     compressor: Arc<dyn HistoryCompressor>,
     platform: P,
+    recovery: Option<RecoveryDependency>,
+    startup_recovery: Option<RecoveryReceipt>,
 }
 
 impl<P> HostComponents<P> {
@@ -288,6 +319,18 @@ impl<P> HostComponents<P> {
         &self.platform
     }
 
+    /// Returns the clean startup recovery receipt, when recovery was injected.
+    #[must_use]
+    pub const fn startup_recovery(&self) -> Option<&RecoveryReceipt> {
+        self.startup_recovery.as_ref()
+    }
+
+    /// Returns whether this Host owns an injected recovery dependency.
+    #[must_use]
+    pub const fn has_recovery(&self) -> bool {
+        self.recovery.is_some()
+    }
+
     /// Shuts down the in-process tool bus.
     ///
     /// # Errors
@@ -295,12 +338,67 @@ impl<P> HostComponents<P> {
     /// Returns [`HostAssemblyError::ToolBus`] when either MCP side fails to
     /// stop within its bounded shutdown window.
     pub async fn shutdown(self) -> Result<(), HostAssemblyError> {
+        if self.recovery.is_some() {
+            return Err(HostAssemblyError::InvalidConfiguration {
+                field: "recovery",
+                reason: "use shutdown_with_recovery for a recovery-enabled Host".to_owned(),
+            });
+        }
         self.tool_bus
             .shutdown()
             .await
             .map_err(|error| HostAssemblyError::ToolBus {
                 reason: error.to_string(),
             })
+    }
+
+    pub(crate) async fn recover_task_end(
+        &self,
+        task_id: String,
+        session_id: String,
+    ) -> Result<RecoveryReceipt, HostAssemblyError>
+    where
+        P: Sync,
+    {
+        let recovery = self
+            .recovery
+            .as_ref()
+            .ok_or(HostAssemblyError::MissingComponent {
+                component: "recovery_provider",
+            })?;
+        recovery
+            .task_end(task_id, session_id)
+            .await
+            .map_err(HostAssemblyError::Recovery)
+    }
+
+    /// Performs a shutdown recovery sweep before stopping the `ToolBus`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a recovery incident when the sweep is not clean, or a `ToolBus`
+    /// error when shutdown cannot converge. Recovery failure takes precedence
+    /// and the journal is retained by the provider.
+    pub async fn shutdown_with_recovery(self) -> Result<RecoveryReceipt, HostAssemblyError> {
+        let recovery = self
+            .recovery
+            .as_ref()
+            .ok_or(HostAssemblyError::MissingComponent {
+                component: "recovery_provider",
+            })?;
+        let recovery_result = recovery.shutdown().await;
+        let bus_result =
+            self.tool_bus
+                .shutdown()
+                .await
+                .map_err(|error| HostAssemblyError::ToolBus {
+                    reason: error.to_string(),
+                });
+        let receipt = match recovery_result {
+            Ok(receipt) => receipt,
+            Err(incident) => return Err(HostAssemblyError::Recovery(incident)),
+        };
+        bus_result.map(|()| receipt)
     }
 }
 
@@ -335,15 +433,10 @@ where
             });
         }
         validate_input(&input)?;
+        let startup_recovery = run_startup_recovery(&input).await?;
         let database = open_database(&input)?;
         let audit = AuditSink::new(Arc::clone(&database), input.durability);
-        // Validate the audit schema before returning a partially assembled Host.
-        let audit_probe = audit.verify_chain()?;
-        if !audit_probe.is_intact() {
-            return Err(HostAssemblyError::Audit {
-                reason: format!("audit chain is not intact: {}", audit_probe.summary()),
-            });
-        }
+        validate_audit(&audit)?;
 
         let session_store = select_session_store(
             input.session_store,
@@ -411,9 +504,37 @@ where
             toolset_report,
             audit,
             compressor,
+            recovery: input.recovery,
+            startup_recovery,
             platform: input.platform,
         })
     }
+}
+
+async fn run_startup_recovery<P>(
+    input: &HostAssemblyInput<P>,
+) -> Result<Option<RecoveryReceipt>, HostAssemblyError>
+where
+    P: WindowProvider + UiAutomationProvider + Send + Sync + 'static,
+{
+    let Some(recovery) = input.recovery.as_ref() else {
+        return Ok(None);
+    };
+    recovery
+        .startup()
+        .await
+        .map(Some)
+        .map_err(HostAssemblyError::Recovery)
+}
+
+fn validate_audit(audit: &AuditSink) -> Result<(), HostAssemblyError> {
+    let audit_probe = audit.verify_chain()?;
+    if !audit_probe.is_intact() {
+        return Err(HostAssemblyError::Audit {
+            reason: format!("audit chain is not intact: {}", audit_probe.summary()),
+        });
+    }
+    Ok(())
 }
 
 fn validate_input<P>(input: &HostAssemblyInput<P>) -> Result<(), HostAssemblyError>
@@ -431,6 +552,14 @@ where
             field: "tool_session_id",
             reason: "must not be empty".to_owned(),
         });
+    }
+    if let Some(recovery) = input.recovery.as_ref() {
+        recovery
+            .validate()
+            .map_err(|reason| HostAssemblyError::InvalidConfiguration {
+                field: "recovery",
+                reason,
+            })?;
     }
     Ok(())
 }

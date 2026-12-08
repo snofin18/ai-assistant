@@ -9,6 +9,8 @@
 
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::Mutex;
 use std::time::Duration;
 #[cfg(windows)]
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,6 +23,8 @@ use fixture::FIXED_NOW_MS;
 use fixture::{FakePlatform, FixedClock, TestDirectory, workspace_root};
 
 use assistant_agent_core::UiServerConfig;
+#[cfg(windows)]
+use assistant_agent_core::assemble_production_host_with_recovery;
 use assistant_agent_core::{ProductionConfig, ProductionError, assemble_production_host};
 #[cfg(windows)]
 use assistant_agent_core::{TaskControlHandler, UiEvent, UiEventSource, serve_session_with_events};
@@ -31,7 +35,10 @@ use assistant_ipc::{
 };
 use assistant_platform_api::ErrorCode;
 #[cfg(windows)]
-use assistant_platform_api::Fingerprint;
+use assistant_platform_api::{
+    Fingerprint, PlatformResult, RecoveryMode, RecoveryProvider, RecoveryReceipt, RecoveryRequest,
+    Timeout,
+};
 #[cfg(windows)]
 use assistant_task_engine::{StepStatus, TaskStatus};
 
@@ -69,6 +76,74 @@ fn production_config(data_root: &Path) -> ProductionConfig {
     .expect("task input object");
     ProductionConfig::new(data_root, adapter_root, task_package_path, ui_config)
         .with_task_inputs(task_inputs)
+}
+
+#[cfg(windows)]
+struct RecordingRecoveryProvider {
+    requests: Arc<Mutex<Vec<RecoveryMode>>>,
+}
+
+#[cfg(windows)]
+impl RecoveryProvider for RecordingRecoveryProvider {
+    fn sweep(
+        &self,
+        request: RecoveryRequest,
+    ) -> impl std::future::Future<Output = PlatformResult<RecoveryReceipt>> + Send {
+        let requests = Arc::clone(&self.requests);
+        async move {
+            if let Ok(mut calls) = requests.lock() {
+                calls.push(request.mode().clone());
+            }
+            RecoveryReceipt::new(Vec::new(), Vec::new())
+        }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_production_task_end_recovery_precedes_resource_release()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TestDirectory::new("production-recovery")?;
+    let platform = FakePlatform::new("alpha\nbeta\n");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recovery_provider = Arc::new(RecordingRecoveryProvider {
+        requests: Arc::clone(&requests),
+    });
+    let host = assemble_production_host_with_recovery(
+        production_config(&directory.path),
+        platform,
+        Arc::new(FixedClock),
+        recovery_provider,
+        directory.path.join("recovery"),
+        Timeout::from_millis(1_000),
+    )
+    .await?;
+
+    assert!(host.startup_recovery().is_some());
+    let expected_task_id = host.task_id().as_str().to_owned();
+    assert!(
+        host.release_task_with_recovery("session-1")
+            .await?
+            .is_clean()
+    );
+    assert!(host.release_task_with_recovery("session-1").await.is_err());
+    host.shutdown_with_recovery().await?;
+
+    let Ok(calls) = requests.lock() else {
+        unreachable!("recovery request recorder poisoned")
+    };
+    assert_eq!(
+        calls.as_slice(),
+        [
+            RecoveryMode::Startup,
+            RecoveryMode::TaskEnd {
+                task_id: expected_task_id,
+                session_id: "session-1".to_owned(),
+            },
+            RecoveryMode::Startup
+        ]
+    );
+    Ok(())
 }
 
 #[cfg(windows)]

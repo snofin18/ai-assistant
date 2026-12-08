@@ -67,6 +67,10 @@ TASK-029 的 binary-layer Host 装配库。
   active transaction，closing/terminal 后拒绝新事务；committed close 释放 anchor 并清理
   owned shadow，rollback close 先用 saved-file digest 恢复后清理。它仍不启动 Excel/COM，
   不代表 production save caller 已接线。
+- TASK-443 提供 Host-owned recovery coordinator：assembly 可显式注入
+  `RecoveryProvider` 与仓库外 journal root，startup sweep 完成前不启动 ToolBus；
+  recovery-enabled task-end 必须先得到 clean receipt 才释放 anchor/approval，
+  shutdown 也提供收口 sweep。它不开放 Excel Tool、COM save 或 production assembly。
 
 ## 边界
 
@@ -104,6 +108,9 @@ TASK-029 的 binary-layer Host 装配库。
     回滚必须 blocked。
 14. Excel scalar write 只接受单一 JSON scalar；array/object、不可规范化 number、
     公式形态字符串或超过既有 range payload 上限的输入都必须在 anchor 状态变化前失败。
+15. recovery-enabled Host 的 provider、journal root 与 timeout 必须显式注入；startup、
+    task-end、shutdown 只有 clean receipt 才继续。task-end 失败保持 anchor/approval，
+    旧的无 recovery `release_task` / `shutdown` 在该 Host 上 fail-closed。
 
 ## 已知限制
 

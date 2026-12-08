@@ -31,7 +31,9 @@ use assistant_core::{AppMapFileReader, HistoryCompressor, MemoryRetriever};
 use assistant_model_gateway::{
     CancellationToken, ModelProvider, ModelRouter, NoJitter, SystemMonotonicClock, ThreadSleeper,
 };
-use assistant_platform_api::{UiAutomationProvider, WindowProvider};
+use assistant_platform_api::{
+    RecoveryProvider, RecoveryReceipt, Timeout, UiAutomationProvider, WindowProvider,
+};
 use assistant_policy::{Effect, PolicyRule, RuleConditions, RuleEffect, RuleId, RuleSet};
 use assistant_protocol::{ErrorCode, RiskLevel, ToolSchema};
 use assistant_storage::Clock;
@@ -55,6 +57,7 @@ use crate::paint_registry::{
 use crate::production_policy::{ApprovalWindows, CatalogStepPolicy};
 use crate::production_run::ProductionRun;
 use crate::production_support::{EmptyRetriever, NoopCompressor};
+use crate::recovery::{RecoveryDependency, TaskRecoveryGate};
 use crate::runtime::{RuntimeExecutionError, RuntimeExecutor};
 use crate::runtime_binding::{BindingInvoker, RuntimeBindingState};
 use crate::runtime_host_ops::ReservedHostOperations;
@@ -204,6 +207,13 @@ pub enum ProductionError {
         reason: String,
     },
 
+    /// Per-task resource release failed after recovery completed.
+    #[error("task release failed: {reason}")]
+    TaskRelease {
+        /// Failure detail.
+        reason: String,
+    },
+
     /// The production UI listener failed.
     #[error("UI server failed: {reason}")]
     UiServer {
@@ -240,6 +250,7 @@ pub struct ProductionHost<P> {
     host_operations: Arc<dyn ReservedHostOperations>,
     task_inputs: Map<String, Value>,
     ui_config: UiServerConfig,
+    recovery_gate: Arc<TaskRecoveryGate>,
 }
 
 struct ProductionAssets {
@@ -262,6 +273,40 @@ pub async fn assemble_production_host<P>(
     config: ProductionConfig,
     platform: P,
     clock: Arc<dyn Clock>,
+) -> Result<ProductionHost<P>, ProductionError>
+where
+    P: WindowProvider + UiAutomationProvider + Clone + Send + Sync + 'static,
+{
+    assemble_production_host_inner(config, platform, clock, None).await
+}
+
+/// Assembles a production Host with an explicit recovery provider and journal root.
+///
+/// # Errors
+///
+/// Returns [`ProductionError`] for invalid recovery configuration, an unclean
+/// startup sweep, or any regular production assembly failure.
+pub async fn assemble_production_host_with_recovery<P, R>(
+    config: ProductionConfig,
+    platform: P,
+    clock: Arc<dyn Clock>,
+    provider: Arc<R>,
+    journal_root: PathBuf,
+    timeout: Timeout,
+) -> Result<ProductionHost<P>, ProductionError>
+where
+    P: WindowProvider + UiAutomationProvider + Clone + Send + Sync + 'static,
+    R: RecoveryProvider + 'static,
+{
+    let recovery = RecoveryDependency::new(provider, journal_root, timeout);
+    assemble_production_host_inner(config, platform, clock, Some(recovery)).await
+}
+
+async fn assemble_production_host_inner<P>(
+    config: ProductionConfig,
+    platform: P,
+    clock: Arc<dyn Clock>,
+    recovery: Option<RecoveryDependency>,
 ) -> Result<ProductionHost<P>, ProductionError>
 where
     P: WindowProvider + UiAutomationProvider + Clone + Send + Sync + 'static,
@@ -302,34 +347,14 @@ where
         .with_tool_registry(assets.registry)
         .with_history_compressor(Arc::new(NoopCompressor) as Arc<dyn HistoryCompressor>)
         .with_durability(Durability::Immediate);
+    let input = if let Some(recovery) = recovery {
+        input.with_recovery_dependency(recovery)
+    } else {
+        input
+    };
 
     let host = HostAssembly::new(input).assemble().await?;
-    let mounted = host
-        .toolset_report()
-        .mounted
-        .iter()
-        .map(String::as_str)
-        .filter(|name| {
-            let prefix = name.split('.').next();
-            assets
-                .expected_tool_names
-                .iter()
-                .any(|expected| expected.split('.').next() == prefix)
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    let expected = assets
-        .expected_tool_names
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if mounted != expected {
-        return Err(ProductionError::InvalidConfiguration {
-            field: "toolset_report.mounted",
-            reason: format!(
-                "mounted tools `{mounted:?}` do not exactly match the selected adapter's declarations `{expected:?}`"
-            ),
-        });
-    }
+    validate_mounted_tools(&host, assets.expected_tool_names)?;
     Ok(ProductionHost {
         host,
         provider: assets.provider,
@@ -343,7 +368,42 @@ where
         host_operations,
         task_inputs: config.task_inputs.clone(),
         ui_config: config.ui_config,
+        recovery_gate: Arc::new(TaskRecoveryGate::new()),
     })
+}
+
+fn validate_mounted_tools<P>(
+    host: &HostComponents<P>,
+    expected_tool_names: &[&str],
+) -> Result<(), ProductionError>
+where
+    P: WindowProvider + UiAutomationProvider + Send + Sync + 'static,
+{
+    let mounted = host
+        .toolset_report()
+        .mounted
+        .iter()
+        .map(String::as_str)
+        .filter(|name| {
+            let prefix = name.split('.').next();
+            expected_tool_names
+                .iter()
+                .any(|expected| expected.split('.').next() == prefix)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected = expected_tool_names
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    if mounted != expected {
+        return Err(ProductionError::InvalidConfiguration {
+            field: "toolset_report.mounted",
+            reason: format!(
+                "mounted tools `{mounted:?}` do not exactly match the selected adapter's declarations `{expected:?}`"
+            ),
+        });
+    }
+    Ok(())
 }
 
 fn load_production_assets<P>(
@@ -503,6 +563,12 @@ where
         plan: Plan,
         now_ms: i64,
     ) -> Result<ProductionRun, ProductionError> {
+        let _execution_guard = self.recovery_gate.begin_execution().map_err(|reason| {
+            ProductionError::InvalidConfiguration {
+                field: "task_recovery_gate",
+                reason,
+            }
+        })?;
         let task_id = plan.task_id.clone();
         let steps = resume::ordered_step_handles(&plan);
         let mut engine = TaskEngine::new(MemoryCheckpointStore::new());
@@ -598,6 +664,54 @@ where
     ///
     /// Returns a readable reason when a registry cannot be locked.
     pub fn release_task(&self) -> Result<(), String> {
+        if self.host.has_recovery() {
+            return Err("use release_task_with_recovery for a recovery-enabled Host".to_owned());
+        }
+        self.recovery_gate.begin_recovery()?;
+        self.release_task_state()?;
+        self.recovery_gate.mark_released()
+    }
+
+    /// Recovers the helper for this task, then releases anchors and grants.
+    ///
+    /// # Errors
+    ///
+    /// Returns a recovery incident before releasing any task resource when the
+    /// provider is absent, the sweep is unclean, or the task gate is no longer
+    /// open. Release failures after a clean sweep are returned as
+    /// [`ProductionError::TaskRelease`].
+    pub async fn release_task_with_recovery(
+        &self,
+        session_id: &str,
+    ) -> Result<RecoveryReceipt, ProductionError> {
+        if !self.host.has_recovery() {
+            return Err(ProductionError::InvalidConfiguration {
+                field: "recovery_provider",
+                reason: "recovery-aware task end requires an injected provider".to_owned(),
+            });
+        }
+        self.recovery_gate.begin_recovery().map_err(|reason| {
+            ProductionError::InvalidConfiguration {
+                field: "task_recovery_gate",
+                reason,
+            }
+        })?;
+        let receipt = self
+            .host
+            .recover_task_end(
+                self.provider.task_id().as_str().to_owned(),
+                session_id.to_owned(),
+            )
+            .await?;
+        self.release_task_state()
+            .map_err(|reason| ProductionError::TaskRelease { reason })?;
+        self.recovery_gate
+            .mark_released()
+            .map_err(|reason| ProductionError::TaskRelease { reason })?;
+        Ok(receipt)
+    }
+
+    fn release_task_state(&self) -> Result<(), String> {
         let task_id = self.provider.task_id().as_str();
         self.host_operations.release_task(task_id)?;
         self.approvals
@@ -642,6 +756,12 @@ where
         self.provider.task_id()
     }
 
+    /// Returns the clean startup recovery receipt, when recovery is enabled.
+    #[must_use]
+    pub const fn startup_recovery(&self) -> Option<&RecoveryReceipt> {
+        self.host.startup_recovery()
+    }
+
     /// Shuts down the owned `ToolBus`.
     ///
     /// # Errors
@@ -649,12 +769,26 @@ where
     /// Returns [`ProductionError::ToolBus`] when either MCP side fails to stop
     /// within its bounded shutdown window.
     pub async fn shutdown(self) -> Result<(), ProductionError> {
+        match self.host.shutdown().await {
+            Ok(()) => Ok(()),
+            Err(crate::HostAssemblyError::ToolBus { reason }) => {
+                Err(ProductionError::ToolBus { reason })
+            }
+            Err(error) => Err(ProductionError::Host(error)),
+        }
+    }
+
+    /// Performs the Host-wide recovery sweep, then shuts down the `ToolBus`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProductionError::Host`] when recovery is absent, unclean, or
+    /// `ToolBus` shutdown fails.
+    pub async fn shutdown_with_recovery(self) -> Result<RecoveryReceipt, ProductionError> {
         self.host
-            .shutdown()
+            .shutdown_with_recovery()
             .await
-            .map_err(|error| ProductionError::ToolBus {
-                reason: error.to_string(),
-            })
+            .map_err(ProductionError::Host)
     }
 
     fn set_latest_snapshot(&self, snapshot: &TaskSnapshot) {

@@ -8,6 +8,8 @@
 use assistant_protocol::ErrorCode;
 use thiserror::Error;
 
+use crate::RecoveryIncident;
+
 /// Failure while validating or constructing the Host.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -54,6 +56,9 @@ pub enum HostAssemblyError {
         /// Human-readable failure.
         reason: String,
     },
+    /// Startup, task-end, or shutdown recovery failed closed.
+    #[error(transparent)]
+    Recovery(#[from] RecoveryIncident),
 }
 
 impl HostAssemblyError {
@@ -64,6 +69,7 @@ impl HostAssemblyError {
             Self::MissingComponent { .. } => ErrorCode::CapabilityMissing,
             Self::InvalidConfiguration { .. } => ErrorCode::ToolInvalidArgs,
             Self::Storage { code, .. } => *code,
+            Self::Recovery(incident) => incident.code(),
             Self::Audit { .. } | Self::ToolBus { .. } | Self::Migration { .. } => ErrorCode::Fatal,
         }
     }
@@ -78,6 +84,7 @@ impl HostAssemblyError {
             Self::Audit { .. } => "host_audit_assembly_failed",
             Self::ToolBus { .. } => "host_tool_bus_assembly_failed",
             Self::Migration { .. } => "host_migration_assembly_failed",
+            Self::Recovery(_) => "host_recovery_failed",
         }
     }
 }
