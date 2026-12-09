@@ -1,6 +1,6 @@
 # TASK-450 Excel helper-owned writable open
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / private helper implementation
 
 ---
@@ -176,7 +176,7 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
 - [x] opener、identity、journal、response 失败路径均 fail-closed 并有专项测试。
 - [x] 既有 control-only shutdown 与 helper binary 回归保持通过。
 - [x] 未开放 ToolBus / tools.json / rollback / assembly / production save。
-- [ ] PR/CI/merge/main CI 证据待回填。
+- [x] PR/CI/merge/main CI 证据已完成。
 
 ### 5. 偏差
 
@@ -184,7 +184,8 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
 - 独立 review 首轮发现“创建前路径校验不足”和“response cleanup 失败被吞”；第二轮又发现
   kill-on-close job 自终止、accept 内部 cleanup 映射与路径 lease TOCTOU。均已修复，
   第二轮复核结论为“未发现 P0-P2 问题”。
-- 本轮仍出现 Bash 工具通道误用；最终严格审计计数在 evidence PR 统一记录，不能视为已消除。
+- 本轮严格 rollout 审计为 `bash=52 / cmd=0 / missing=0 / unknown=0`；后续仍需逐调用显式使用
+  `shell: "powershell"`。
 
 ### 6. 新增长期记忆
 
@@ -193,7 +194,7 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
 
 ### 7. 遗留问题与下一步
 
-- 合入后恢复 TASK-444，执行人类在场的 helper-owned Excel、Host kill/restart、hang、
+- 下一步恢复 TASK-444，执行人类在场的 helper-owned Excel、Host kill/restart、hang、
   digest 与最终 `EXCEL.EXE=0` 验收。
 - production ToolBus / tools.json / save / rollback / assembly 继续保持关闭。
 
@@ -201,7 +202,9 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
 
 - implementation PR：#1020。
 - 独立 review：首轮 3 个 P1 + 1 个 P2，第二轮 3 个 P0-P2；全部修复后复核无 P0-P2。
-- PR / CI / merge / main CI 在后续提交与 evidence PR 回填。
+- PR checks：11/11 success。
+- merge：`81874e5b7b83f5d3b0ff3387933e33ff445e4104`。
+- post-merge main CI：`48258373633` success。
 
 ### 9. 给审阅者的关注点
 
