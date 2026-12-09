@@ -3,6 +3,7 @@
 > TASK-444 当前 **Blocked**：`DRIFT-444-1` 证明 `open_writable` 的 Host-supplied Excel identity 与 ADR-0113 D2 的 helper-owned Excel 冲突；控制面 helper 基线已真实通过，但 helper-owned Excel orphan 验收不得用 fake/manual identity 代替。
 > TASK-446 已 **Done**：Draft ADR-0118 已提出并由 PR #1004 合并；它要求 helper 自己创建 Excel、持久化 `writing` journal 后返回 identity。ADR 接受前不修改 Accepted spec/control payload，也不恢复 TASK-444。
 > TASK-447 **Done**：人类已批准 ADR-0118；ADR 已转 Accepted、同步 workflow spec，并关闭 `PL-121` / `DRIFT-444-1`。TASK-444 仍 Blocked，等待 helper 实现和真实验收。
+> TASK-449 **Review**：`serde` / `serde_core` / `serde_derive` 升至 `1.0.230`，解除 fresh `cargo deny` 的 yanked blocker。
 > 周期 6~8 周　状态：**InProgress（2026-12-08）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 / TASK-427 / TASK-428 / TASK-429 / TASK-430 / TASK-431 / TASK-432 已完成；TASK-433 / TASK-434 / TASK-435 / TASK-436 / TASK-437 / TASK-438 / TASK-439 / TASK-440 / TASK-441 / TASK-445 / TASK-442 / TASK-443 已完成；ADR-0113/0114/0115/0116/0117 Accepted；production control loop、真实 Host/helper crash acceptance、COM save 与 Tool surface 继续关闭。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
@@ -215,6 +216,7 @@
 | 7i real Host/helper crash acceptance | **TASK-444 Blocked** | Excel T2.2 / human-present acceptance | `tasks/TASK-444-excel-host-helper-real-crash-acceptance.md` | Blocked：`DRIFT-444-1` 证明 `open_writable` 的 Host-supplied Excel identity 与 ADR-0113 D2 helper ownership 冲突；真实 helper control-only 1/1 与 crash-before-clean-shutdown 1/1 仅作基线，helper-owned Excel orphan 与最终 `EXCEL.EXE=0` 未执行；`PL-121` 待契约裁决 |
 | 7j helper-owned open identity contract | **TASK-446 ✅** | Excel T2.2 / governance | `tasks/TASK-446-excel-helper-owned-open-identity-contract.md` | Done：Draft ADR-0118 提议 `open_writable` 请求只带 workbook path；helper 创建 Excel、捕获完整 identity、先发布 `writing` journal 再返回响应；拒绝 Host 代建、手工 identity、PID-only 与 scan 差集；PR #1004 checks 11/11，merge `6d644d4` / main CI `48003934054` success；ADR 仍 Draft，TASK-444 保持 Blocked |
 | 7k ADR-0118 acceptance | **TASK-447 ✅** | Excel T2.2 / governance | `tasks/TASK-447-adr-0118-acceptance.md` | Done：ADR-0118 转 Accepted；`open_writable` 请求只带 workbook path，helper 捕获完整 identity、先发布 `writing` 再返回 response；sync workflow spec/decisions/MEMORY；PR #1006 checks 11/11，merge `14b9c4c` / main CI `48012403614` success；`PL-121` 闭环，TASK-444 仍 Blocked |
+| 7m serde_derive yanked remediation | **TASK-449 Review** | Dependency governance | `tasks/TASK-449-serde-derive-yanked-remediation.md` | Review：`serde` / `serde_core` / `serde_derive` 1.0.229 → 1.0.230；deny/fmt/clippy/test/doctest 全绿；不修改版本范围、产品代码、断言或安全策略 |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 
