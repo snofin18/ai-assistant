@@ -1,6 +1,6 @@
 # Codex 原生 scheduled tasks（automations）操作手册
 
-> 状态：Active　版本：**1.23**　日期：**2026-11-27**　变更历史见 §9
+> 状态：Active　版本：**1.24**　日期：**2026-12-09**　变更历史见 §9
 > 上位：**ADR-0029**（自动化的投递机制改回 Codex 官方 scheduled tasks，Supersedes ADR-0018 的「Windows 任务计划程序 + `codex exec`」方案）、`docs/automation-charter.md` §11
 > **用途**：把「Codex 桌面应用的 scheduled tasks / automations 怎么建、怎么改、怎么删、怎么跑、怎么暂停、怎么停」写成可以照着做的操作手册，并且**逐条标明证据强度** —— 哪些是官方写明的、哪些是本机实测的、哪些其实谁都不知道。
 > **适用范围**：本机（Windows + Codex 桌面应用 + 第三方 Responses 兼容端点）。**不覆盖** ChatGPT Work 云端任务；**不覆盖** `codex exec` CLI 路径（那是 ADR-0018 的旧方案，只在 §1 门禁不通过时作为回落手段出现）。
@@ -145,7 +145,7 @@
 | `rrule` | RFC 5545 递推规则。本项目「排期时刻（示例 23:30 / 02:30）」怎么写见 §6 第 12 行 | 字段必填 `[实测·探针]`；RRULE 语法 `[官方]` |
 | `status` | **取值 = `ACTIVE` / `PAUSED`**（2026-09-24 实测） | 字段必填 `[实测·探针]`；取值 `[实测·探针]`（2026-09-24） |
 | `projectId` | 用 `list_projects` 查本项目的 id；顺带确认 `isGitRepository`。⚠ **必须用 legacy project id** —— 本机 `ai-assistant` = `5b628eec-9ca4-4768-8891-c7744a9dab5e`；app-server id（`01a0a80a-d1e7-7551-9d27-6518a58b78ed`）会被拒且只回 `Failed to create automation.` | 必填 `[实测·探针]`；查法 `[实测·声明]`；legacy 口径 `[实测·探针]`（2026-09-24） |
-| `model` | **不要留默认**。本机走第三方端点，默认值可能是官方模型名 → 端点不认识。填本机 `~/.codex/config.toml` 里的 `model` 值 | 必填 `[实测·探针]`；「可留默认」是官方说法 `[官方]`；「本机必须显式填」是推论 |
+| `model` | **必须继承创建 automation 的当前人类 thread 的 `model` 原值**。创建前读取 thread 元数据，创建时显式传入，创建后逐字核对持久化结果；禁止应用默认、`config.toml` 默认、provider fallback、历史示例或猜测。详见 §4.1.e / ADR-0119 | 必填 `[实测·探针]`；当前 thread model 可读取 `[实测]`（2026-12-09）；继承规则 `[Accepted]` |
 | `reasoningEffort` | 显式给，避免默认值随版本漂移 | 必填 `[实测·探针]` |
 | `executionEnvironment` | `"local"`（对应官方的「跑在本地项目或 worktree」）。**本机实测只接受 `"local"`** —— 经工具选 worktree 的写法未找到 | 必填 `[实测·探针]`；取值 `[实测·探针]`（2026-09-24） |
 
@@ -428,6 +428,22 @@ Get-ChildItem -Force -Recurse "$env:USERPROFILE\.codex\automations"
 `…-0300.jsonl.original-double-escaped.bak`。写日志用 `ConvertTo-Json -Compress` 直接 `Add-Content`，
 **不要**经过会转义引号的 shell 层。
 
+#### 4.1.e model 继承创建会话（ADR-0119）
+
+创建任何 `kind="cron"` automation 前，执行以下流程：
+
+1. 读取**当前人类 thread** 的元数据，例如 `read_thread(includeTurns=false)`；
+2. 记录 `thread.model` 完整原值。不要 strip provider prefix，不要把版本后缀降级成
+   plain slug；
+3. 调用 `automation_update(mode="create")` 时把该值显式传给 `model`；
+4. 创建后读取 `~/.codex/automations/<id>/automation.toml` 或 `codex.db`，逐字比较
+   `model == thread.model`；
+5. 读取失败、来源冲突、为空或不一致 → 不保留该 automation，记录 drift 后停止。
+
+同一批次的所有槽位使用同一个创建时快照。只改 prompt / schedule 的 update 保留原
+`model`；delete + recreate 使用当前执行会话的 `model`。该规则来自 ADR-0119，
+不得用 `~/.codex/config.toml` 的模型值替代。
+
 ### 4.2 建立（in-chat / `kind = "heartbeat"`）
 
 **走 UI / 自然语言** `[官方]`：在既有 chat 里说明「按什么节奏回到这个 chat 做什么」。官方对 in-chat 的 prompt 有额外要求：必须**耐久** —— 写清每次运行做什么、怎么判断有没有值得报告的事、什么时候该停下或问人 `[官方]`。这条与章程「仅失败时通知」直接相关（§6 第 6 行）。
@@ -697,6 +713,7 @@ heartbeat 约定 18:04:23 → 实际 **18:04:24（约 +1 s）**。→ 计划时�
 
 | 版本 | 日期 | 变更 | 依据 |
 |---|---|---|---|
+| 1.24 | 2026-12-09 | 新增 §4.1.e：创建 automation 前读取当前人类 thread 的 `model` 原值，显式传给 `automation_update`，建后逐字核对；禁止默认/配置/历史/猜测，失败即 fail-closed | 人类 2026-12-09 明确要求；ADR-0119 / TASK-448 |
 | 1.23 | 2026-11-27 | **round 文件交付硬门禁 + 五槽间隔建议**：创建 automation 时必须把 `round_file / round_pr / round_merge / round_main_ci` 与“未落地 round 禁止自删”写进 prompt；建后逐字核对 `automation.toml`。根据近期十个槽位的 169.8 分钟最大 runtime 与 202.7 分钟最大 planned-to-final，建议五槽默认间隔改为 3h30，并给出 `17:15 / 20:45 / 00:15 / 03:45 / 07:15` 示例；不改变 ADR-0046 的 2h 下限 | 2026-11-26 五个槽位业务完成但 round 文件全部缺失；2026-11-25 22:00 与 2026-11-27 00:30 等槽位已出现 2.5h 间隔重叠；TASK-416 |
 | 1.0 | 2026-09-18 | 初稿：证据分级图例与术语对齐、GATE-0 端点兼容性门禁、两类任务对照、八类操作的逐条做法（建立 cron / 建立 heartbeat / 修改 / 删除 / 立即运行 / 暂停 / 恢复与归档 / 查看）、磁盘形态与「不许手改」纪律、章程 14 条映射（4 ✅ / 6 ⚠ / 4 ❌）、14 条风险、验证清单 P1–P5 与 D1–D8 | ADR-0029；官方文档副本 `cx_automations.md`（2026-09-18 抓取）；ADR-0018 及其 2026-09-17 探针实测；`docs/overnight-automation-charter.md` §11（v1.3）；本轮 `codex --help` 与 `~/.codex/automations/` 目录实测；`docs/memory/facts.md`、`pitfalls.md`、`rejected.md` 的 2026-09-16 / 09-17 条目 |
 | 1.1 | 2026-09-24 | **GATE-0 执行结果回填**：§2 标为**已通过（2026-09-24）** + 追加「投递形态已变」的更新块 + 硬标准三条全中的结论；§4.1 `status` / `projectId`（legacy id）/ `executionEnvironment` 三个字段从 `[未验证]` 升级为 `[实测·探针]`；§4.2 heartbeat 字段清单（`targetThreadId` + `rrule`）从 `[未验证]` 升级为 `[实测·探针]`，并把「额外禁令」写准（验证禁挂主线 / 夜间永久不用）；§4.4 删除路径补实测确认；§4.6 `status` 取值 = `ACTIVE` / `PAUSED`；§5 `automation.toml` schema 与 `memory.md` 补实测、抖动补 2026-09-24 复测值；§6 章程版本引用 v1.3 → v1.5；§7 R1（端点 400）标为「根因已消失」、R2 补复测值、R14 升级为已探明、**新增 R15（沙箱开关在应用 UI）**；§8 标为已执行 + §8.2 追加 18 行基线 + §8.3 写「全绿」分支的执行记录与**未测断言清单** | ADR-0029「验证方式」7①（GATE-0 实测通过 → 状态改 ✅、断言结果落基线）；人类 2026-09-24 授权调试时段并指示「何时排期另行说明」 |

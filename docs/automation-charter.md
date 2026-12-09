@@ -1,6 +1,6 @@
 # 自动推进章程（Automation Charter）
 
-> 状态：Active　版本：**1.23**　日期：**2026-10-29**　变更历史见 §12
+> 状态：Active　版本：**1.24**　日期：**2026-12-09**　变更历史见 §12
 > 上位：`AGENTS.md`、`docs/governance-ai-agent-execution.md`（gov）、`docs/subagent-orchestration.md`
 > 本文件是**自动化任务**的**唯一权威规则源**。automation（或回退方案的调度器）传给 agent 的 prompt
 > 变更门槛：修改本章程需 ADR。
@@ -468,10 +468,32 @@ cron（standalone）与 heartbeat **两种形态**都验过（GATE-0.2）；触�
   **未 push 的本地分支** `codex/task-206-storage-memory-fts5-search`（`d3ef5cb`）后自删 → `main` 上看不到
   该记录，下一个会话会**重新撞同一堵墙**。留痕可见性 > 省一次 CI 周期。
 
+### 11.13 Automation model 继承创建会话（**ADR-0119**）
+
+> 本节由 ADR-0119 授权。新建 automation 的 `model` **不得取应用默认值、配置默认值、
+> provider fallback、历史 automation 或文档示例**，只能是**建立 automation 的当前人类
+> thread 的 `model` 原值**。
+
+强制流程：
+
+1. 创建前读取当前 thread 元数据（例如 `read_thread(includeTurns=false)`），记录
+   `thread.model` 的完整字符串；保留 provider qualification、版本后缀和大小写。
+2. 调用 `automation_update(mode="create")` 时把该值显式传给 `model`；不得省略。
+3. 创建后读取 `~/.codex/automations/<id>/automation.toml` 或 `codex.db`，逐字比较
+   `model`；不一致时 update/delete 后重建或停止。
+
+读取失败、模型为空、来源不唯一或无法证明该值属于创建会话时，**禁止创建**并记录失败。
+同一人类消息建立的批次必须共用同一个创建时模型快照。只修改 prompt / schedule 的
+update 保留原建立模型；delete + recreate 或替代 automation 使用当前执行会话的模型。
+
+2026-12-08 五槽 upstream `429` 与错误 model 值的因果关系尚未验证，本节只冻结模型来源，
+不宣称已解决 429。
+
 ## 12. 变更历史
 
 | 版本 | 日期 | 变更 | 理由 |
 |---|---|---|---|
+| 1.24 | 2026-12-09 | 新增 §11.13：automation model 必须继承创建它的当前人类 thread，禁止默认/配置/历史/猜测；创建后逐字核对持久化值，失败即 fail-closed | 人类 2026-12-09 明确要求建立 automation 时使用建立会话的模型；ADR-0119 / TASK-448 |
 | 1.0 | 2026-09-16 | 初稿 | — |
 | 1.1 | 2026-09-16 | 新增 §11（heartbeat 适配：G8 互斥锁、当夜与轮次编号、晨间报告触发条件、机制性上报事件、通知现实、运行前提）；§1 增 G8；§6 改"每夜 ≤3 轮 / 每次唤醒 ≤2 轮"、收尾 05:30→05:00；§7 通知策略与机制对齐；§10"每轮新会话"改"每轮强制重锚" | 实测 cron 模式在本环境不可用（需 ChatGPT 鉴权），只能用挂在本 thread 的 heartbeat；原假设"每轮新会话"不成立 → 必须补并发锁与上下文累积对策，否则夜间自动化本身会成为漂移源 |
 | 1.3 | 2026-09-18 | **§11 全章重写**：投递机制由 Codex heartbeat automation 改为 **Windows 任务计划程序 + `codex exec`**（ADR-0018 转 Accepted）。§11.1 改为「两条 automation 路径为何都否决」并**更正 v1.1 对 cron 的错误记载**；§11.2 锁内容新增 `pid`；§11.3「每次唤醒」→「每次运行」；§11.4 新增「报告 §① 必须写退出码与实际上下文窗口」；§11.5 删 2 条不适用事件、新增 4 条（CLI 非零退出 / 未释放锁 / 硬超时 / 计划未触发）；**§11.6 重写**（CLI 无应用内通知 → 退出码+日志+报告三层文件信号，明确放弃邮件与事件日志告警）；**§11.7 重写**（关机/睡眠不补跑、`StartWhenAvailable` 刻意保持 False、`ExecutionTimeLimit` 必须显式设 90 分钟、给出 4 步排查顺序）；**新增 §11.8**（10 条本机/官方实测适配要点）与 **§11.9**（验收测试；当前状态 ⏳ 未验收）。同步改动：文件头版本/日期、§6、§7、**§10「重开会话是正常操作」一行由「机制上做不到」改为「机制上已保证」** | 人类指示 #10（2026-09-18）：夜间自动化本质是定时任务问题，要求查官方文档 + 分析本地原因 + 专门留时间测试。ADR-0018 的实测已否决两条 automation 路径；本版把结论落进章程，并把所有「靠推断」的部分替换为本机实测值 |

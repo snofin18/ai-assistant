@@ -380,3 +380,7 @@
 ## 2026-12-08 追加（ADR-0118，Accepted）
 
 - [2026-12-08][DECISION][src:ADR-0118 Accepted；TASK-446 / TASK-447] **人类批准 helper-owned Excel writable open identity**：`open_writable` 请求只携带与 `start_session` 相同的本地绝对 `workbook_path`，不得携带 Excel identity、PID、creation FILETIME、executable path 或 COM member。helper 必须在任何创建前复核 session/deadline/path/phase，拒绝既有或所有权不明的 `EXCEL.EXE`，由 helper 自己创建/打开 Excel，从真实进程句柄捕获完整 identity，先成功持久化完整 `writing` journal，再返回携带同一 `excel_identity` 的 correlated accepted response。Host 不得创建 Excel、选择既有 Excel、手工注入 identity，或用 PID-only / 进程差集推断 ownership。journal/recovery 的 phase-specific identity 规则不变；identity 捕获、journal 发布或 response 发送失败不得进入可写状态，必须关闭并有界 reap owned Excel，cleanup 失败保留证据并返回 incident。workflow spec 已由 TASK-447 同步；真实 helper 实现、Host/helper crash `EXCEL.EXE=0` 验收与 production surface 仍归后续卡，TASK-444 在实现验收完成前保持 Blocked。
+
+## 2026-12-09 追加（ADR-0119，Accepted）
+
+- [2026-12-09][DECISION][src:ADR-0119 Accepted；TASK-448] **Automation model 必须继承建立它的当前人类 thread**：调用 `automation_update(mode="create")` 前必须读取当前会话/thread 元数据中的完整 `thread.model` 原值，并显式传给 `model`；禁止省略后取应用默认、禁止使用 `~/.codex/config.toml`、provider fallback、历史 automation 或文档示例。创建后必须从 `automation.toml` 或 `codex.db` 逐字核对持久化 model；读取失败、来源冲突或值不一致时 fail-closed，不保留错误 automation。同一批次所有槽位共用创建时快照；只改 prompt/schedule 的 update 保留原 model，delete + recreate 使用当前执行会话 model；既有 automation 不追溯改写。2026-12-08 五槽 `429` 与错误 model 值的因果关系尚未验证，本决策不宣称已解决该故障。
