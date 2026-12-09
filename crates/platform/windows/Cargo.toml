@@ -30,6 +30,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_Storage_Xps",            # PrintWindow / PRINT_WINDOW_FLAGS（windows 0.62.2 把 user32 的该函数投影在此模块）
     "Win32_Storage_FileSystem",     # GetDriveTypeW：拒绝映射网络盘作为本地 .xlsx
     "Win32_System_Diagnostics_ToolHelp", # CreateToolhelp32Snapshot：创建 COM 前检测既有 EXCEL.EXE
+    "Win32_System_JobObjects",      # helper crash 时 kill-on-close 收敛 owned Excel
 ] }
 
 [dependencies.assistant-platform-api]

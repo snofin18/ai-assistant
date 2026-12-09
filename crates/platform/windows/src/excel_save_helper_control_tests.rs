@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use assistant_platform_api::{ErrorCode, PlatformResult};
+use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
 use super::*;
 
@@ -83,9 +84,58 @@ fn open_envelope(request_id: &str) -> ControlEnvelope {
         payload: object([
             ("operation", string("open_writable")),
             ("workbook_path", string(WORKBOOK_PATH)),
-            ("excel_identity", encode_excel_identity(&excel_identity())),
         ]),
         ..envelope(MessageKind::OpenWritable, request_id)
+    }
+}
+
+#[derive(Default)]
+struct FakeOpenState {
+    opened_paths: Vec<PathBuf>,
+    cleanup_calls: usize,
+}
+
+struct FakeWritableOpen {
+    state: Arc<Mutex<FakeOpenState>>,
+    fail: bool,
+    cleanup_fails: bool,
+    cleanup_incident: bool,
+}
+
+impl WritableWorkbookOpen for FakeWritableOpen {
+    fn open_writable(&mut self, workbook_path: &Path) -> PlatformResult<ExcelIdentity> {
+        self.state
+            .lock()
+            .map_err(|_| control_invalid("fake writable-open state is poisoned"))?
+            .opened_paths
+            .push(workbook_path.to_path_buf());
+        if self.fail {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "injected writable-open failure",
+            ));
+        }
+        Ok(excel_identity())
+    }
+
+    fn cleanup_open(&mut self) -> PlatformResult<()> {
+        self.state
+            .lock()
+            .map_err(|_| control_invalid("fake writable-open state is poisoned"))?
+            .cleanup_calls += 1;
+        if self.cleanup_fails {
+            self.cleanup_incident = true;
+            Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "injected writable-open cleanup failure",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn take_cleanup_incident(&mut self) -> bool {
+        core::mem::take(&mut self.cleanup_incident)
     }
 }
 
@@ -106,10 +156,25 @@ fn journal_binding<'a>(
 }
 
 fn session(root: &Path) -> PlatformResult<ControlSession> {
+    session_with_opener(root, false).map(|(session, _)| session)
+}
+
+fn session_with_opener(
+    root: &Path,
+    fail: bool,
+) -> PlatformResult<(ControlSession, Arc<Mutex<FakeOpenState>>)> {
+    let state = Arc::new(Mutex::new(FakeOpenState::default()));
     ControlSession::new(
         helper_identity(),
         PhaseJournalStore::new(root.to_path_buf())?,
+        Box::new(FakeWritableOpen {
+            state: Arc::clone(&state),
+            fail,
+            cleanup_fails: false,
+            cleanup_incident: false,
+        }),
     )
+    .map(|session| (session, state))
 }
 
 fn journal_files(root: &Path) -> PlatformResult<Vec<PathBuf>> {
@@ -308,7 +373,7 @@ fn test_start_session_binds_trusted_identity_and_rejects_drift() -> PlatformResu
 }
 
 #[test]
-fn test_payload_path_and_excel_identity_are_bound() -> PlatformResult<()> {
+fn test_start_session_rejects_missing_remote_and_nul_paths() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let mut session = session(&root.path)?;
     let missing_path = ControlEnvelope {
@@ -335,51 +400,74 @@ fn test_payload_path_and_excel_identity_are_bound() -> PlatformResult<()> {
     };
     assert!(session.accept(&nul_path, 100).is_err());
     assert_eq!(session.phase, Phase::Starting);
+    Ok(())
+}
+
+#[test]
+fn test_payload_path_is_bound_and_host_identity_is_rejected() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let (mut session, open_state) = session_with_opener(&root.path, false)?;
 
     assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     assert_eq!(
         session.accept(&envelope(MessageKind::Heartbeat, "heartbeat"), 100)?,
         Phase::Open
     );
-    let missing_identity = ControlEnvelope {
+    let missing_open_path = ControlEnvelope {
+        payload: object([("operation", string("open_writable"))]),
+        ..envelope(MessageKind::OpenWritable, "missing-open-path")
+    };
+    assert!(session.accept(&missing_open_path, 100).is_err());
+    assert_eq!(session.phase, Phase::Open);
+    let host_identity = ControlEnvelope {
         payload: object([
             ("operation", string("open_writable")),
             ("workbook_path", string(WORKBOOK_PATH)),
+            ("excel_identity", encode_excel_identity(&excel_identity())),
         ]),
-        ..open_envelope("missing-identity")
+        ..envelope(MessageKind::OpenWritable, "host-identity")
     };
-    assert!(session.accept(&missing_identity, 100).is_err());
+    assert!(session.accept(&host_identity, 100).is_err());
     assert_eq!(session.phase, Phase::Open);
+    assert!(
+        open_state
+            .lock()
+            .map_err(|_| control_invalid("fake writable-open state is poisoned"))?
+            .opened_paths
+            .is_empty()
+    );
 
     let drifted_path = ControlEnvelope {
         payload: object([
             ("operation", string("open_writable")),
             ("workbook_path", string(r"C:\work\other.xlsx")),
-            ("excel_identity", encode_excel_identity(&excel_identity())),
         ]),
-        ..open_envelope("drifted-path")
+        ..envelope(MessageKind::OpenWritable, "drifted-path")
     };
     assert!(session.accept(&drifted_path, 100).is_err());
     assert_eq!(session.phase, Phase::Open);
     assert!(session.excel_identity.is_none());
+    assert!(
+        open_state
+            .lock()
+            .map_err(|_| control_invalid("fake writable-open state is poisoned"))?
+            .opened_paths
+            .is_empty()
+    );
 
-    let nul_identity = ExcelIdentity {
-        executable_path: "C:\\Office\\EXCEL\0.EXE".to_owned(),
-        ..excel_identity()
-    };
-    let nul_excel_identity = ControlEnvelope {
-        payload: object([
-            ("operation", string("open_writable")),
-            ("workbook_path", string(WORKBOOK_PATH)),
-            ("excel_identity", encode_excel_identity(&nul_identity)),
-        ]),
-        ..open_envelope("nul-excel-identity")
-    };
-    assert!(session.accept(&nul_excel_identity, 100).is_err());
-    assert_eq!(session.phase, Phase::Open);
-    assert!(session.excel_identity.is_none());
-
-    assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
+    let open = open_envelope("open");
+    assert_eq!(session.accept(&open, 100)?, Phase::Writing);
+    assert_eq!(
+        session.accepted_excel_identity(&open),
+        Some(&excel_identity())
+    );
+    assert_eq!(
+        open_state
+            .lock()
+            .map_err(|_| control_invalid("fake writable-open state is poisoned"))?
+            .opened_paths,
+        vec![PathBuf::from(WORKBOOK_PATH)]
+    );
     assert_eq!(
         session
             .bound_session
@@ -506,6 +594,122 @@ fn test_open_writable_attempt_latches_before_payload_validation() -> PlatformRes
     assert!(!session.is_control_closed());
     assert_eq!(session.phase, Phase::Open);
     assert_eq!(phase_names(&root.path)?, before);
+    Ok(())
+}
+
+#[test]
+fn test_writable_open_failure_does_not_publish_writing_or_advance() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let (mut session, open_state) = session_with_opener(&root.path, true)?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    let before = phase_names(&root.path)?;
+    let error = session
+        .accept(&open_envelope("open-failure"), 100)
+        .err()
+        .ok_or_else(|| control_invalid("injected writable-open failure was accepted"))?;
+    assert_eq!(error.code(), ErrorCode::Fatal);
+    assert_eq!(session.phase, Phase::Open);
+    assert!(session.excel_identity.is_none());
+    assert_eq!(phase_names(&root.path)?, before);
+    let state = open_state
+        .lock()
+        .map_err(|_| control_invalid("fake writable-open state is poisoned"))?;
+    assert_eq!(state.opened_paths, vec![PathBuf::from(WORKBOOK_PATH)]);
+    assert_eq!(state.cleanup_calls, 0);
+    Ok(())
+}
+
+#[test]
+fn test_writing_journal_failure_cleans_up_opened_workbook_without_advancing() -> PlatformResult<()>
+{
+    let root = TestRoot::new()?;
+    let (mut session, open_state) = session_with_opener(&root.path, false)?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    fs::remove_dir_all(&root.path)
+        .map_err(|error| journal_io_error("remove journal root before open", &root.path, &error))?;
+
+    let error = session
+        .accept(&open_envelope("journal-failure"), 100)
+        .err()
+        .ok_or_else(|| control_invalid("writing journal failure was accepted"))?;
+    assert_eq!(error.code(), ErrorCode::Fatal);
+    assert_eq!(session.phase, Phase::Open);
+    assert!(session.excel_identity.is_none());
+    let state = open_state
+        .lock()
+        .map_err(|_| control_invalid("fake writable-open state is poisoned"))?;
+    assert_eq!(state.opened_paths, vec![PathBuf::from(WORKBOOK_PATH)]);
+    assert_eq!(state.cleanup_calls, 1);
+    Ok(())
+}
+
+#[test]
+fn test_writing_journal_and_cleanup_failures_mark_cleanup_incident() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let state = Arc::new(Mutex::new(FakeOpenState::default()));
+    let mut session = ControlSession::new(
+        helper_identity(),
+        PhaseJournalStore::new(root.path.clone())?,
+        Box::new(FakeWritableOpen {
+            state: Arc::clone(&state),
+            fail: false,
+            cleanup_fails: true,
+            cleanup_incident: false,
+        }),
+    )?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    fs::remove_dir_all(&root.path)
+        .map_err(|error| journal_io_error("remove journal root before open", &root.path, &error))?;
+
+    let error = session
+        .accept(&open_envelope("journal-cleanup-failure"), 100)
+        .err()
+        .ok_or_else(|| control_invalid("journal cleanup failure was accepted"))?;
+    assert_eq!(error.code(), ErrorCode::Fatal);
+    assert!(session.take_cleanup_incident());
+    assert!(!session.take_cleanup_incident());
+    Ok(())
+}
+
+#[test]
+fn test_opener_internal_cleanup_failure_marks_cleanup_incident() -> PlatformResult<()> {
+    struct InternalCleanupFailure {
+        cleanup_incident: bool,
+    }
+
+    impl WritableWorkbookOpen for InternalCleanupFailure {
+        fn open_writable(&mut self, _workbook_path: &Path) -> PlatformResult<ExcelIdentity> {
+            self.cleanup_incident = true;
+            Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "open failed after cleanup also failed",
+            ))
+        }
+
+        fn cleanup_open(&mut self) -> PlatformResult<()> {
+            Ok(())
+        }
+
+        fn take_cleanup_incident(&mut self) -> bool {
+            core::mem::take(&mut self.cleanup_incident)
+        }
+    }
+
+    let root = TestRoot::new()?;
+    let mut session = ControlSession::new(
+        helper_identity(),
+        PhaseJournalStore::new(root.path.clone())?,
+        Box::new(InternalCleanupFailure {
+            cleanup_incident: false,
+        }),
+    )?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    assert!(
+        session
+            .accept(&open_envelope("internal-cleanup-failure"), 100)
+            .is_err()
+    );
+    assert!(session.take_cleanup_incident());
     Ok(())
 }
 

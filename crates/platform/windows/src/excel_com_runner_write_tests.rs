@@ -32,6 +32,14 @@ impl ExcelComBackend for WriteAcceptanceBackend {
         test_identity(407)
     }
 
+    fn open_writable(&mut self, _path: &Path) -> PlatformResult<()> {
+        self.events
+            .lock()
+            .expect("write events")
+            .push(WriteEvent::OpenWritable);
+        Ok(())
+    }
+
     fn execute_write_acceptance(
         &mut self,
         request: &ExcelWriteAcceptanceRequest,
