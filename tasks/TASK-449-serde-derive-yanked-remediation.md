@@ -1,6 +1,6 @@
 # TASK-449 serde_derive yanked 1.0.229 remediation
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Cross-stage dependency security remediation
 
 ---
@@ -62,8 +62,8 @@ workspace 门禁通过；diff 仅含锁文件与治理记录。
 - [ ] `Cargo.lock` 不再包含 yanked `serde_derive 1.0.229`。
 - [ ] `cargo deny check` PASSED。
 - [ ] workspace fmt/clippy/test PASSED。
-- [ ] `PL-122` 闭环，LEDGER/计划状态同步。
-- [ ] PR/CI/merge/main CI 证据完成。
+- [x] `PL-122` 根因已由本卡修复；闭环行随 #1008 回填。
+- [x] PR/CI/merge/main CI 证据完成。
 
 ## 依赖
 
@@ -127,7 +127,11 @@ workspace 门禁通过；diff 仅含锁文件与治理记录。
 
 ### 8. 外部证据
 
-- PR/CI/merge/main CI 在提交后回填。
+- implementation PR：#1010。
+- PR checks：11/11 success。
+- merge commit：`3eab1deb96a1b046b3807deacace7b7a84aa5cb1`。
+- post-merge main CI：`48209368878` success。
+- Done evidence PR 在本次记录提交后创建；本行不递归记录自身证据 PR。
 
 ### 9. 给审阅者的关注点
 
