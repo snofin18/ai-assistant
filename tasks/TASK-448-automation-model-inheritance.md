@@ -1,6 +1,6 @@
 # TASK-448 Automation model inheritance from creator session
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Cross-stage automation governance
 
 ---
@@ -118,19 +118,22 @@ git diff --check
 - rebased 到包含 TASK-449 的 main 后，`fmt`、`adr-index`、`memory-counts`、
   `card-check`、`docscan`、`refscan`、`hygiene`、`check-ledger`、
   `verify-schemas`、`codegen --check` 均 PASSED。
+- implementation PR #1009 checks 11/11 success；merge
+  `271f37b1b6c60e7b9cbea0b79235d91f8369df48`；post-merge main CI
+  `48217939661` success（10 success + 1 skipped）。
 
 ### 4. DoD 核对
 
 - [x] ADR-0119、registry、decisions 已完成。
 - [x] charter 与 operations manual 已写明三步流程和 fail-closed 条件。
 - [x] facts 已记录机器可读来源。
-- [ ] 全部门禁、PR/CI/merge/main CI 证据完成。
+- [x] 全部门禁、PR/CI/merge/main CI 证据完成。
 
 ### 5. 偏差
 
-- 本轮仍有多次 Bash 误用，均为只读查询、差异检查或状态读取；没有把仓库写入、
-  门禁或发布命令交给 Bash。最终严格 audit 数字在 Done evidence PR 中回填，避免
-  在仍有后续工具调用时发布不精确快照。未把未执行内容写成通过。
+- 最终严格 audit：`bash=36 / cmd=0 / missing=0 / unknown=0`。其中绝大多数是
+  只读查询、差异检查或状态读取；有一次 `commit --amend` + `push` 发布命令误用
+  Bash。没有把产品门禁、真实 GUI 或未执行内容写成通过；audit 后改用 PowerShell。
 
 ### 6. 新增长期记忆
 
@@ -141,13 +144,18 @@ git diff --check
 - 合并后，新建 automation 时必须执行建后持久化核对。
 - 后续批次创建时先读取当前 thread 的完整 `model`，同一批次所有槽位共用该
   快照，并逐字核对 `automation.toml` / `codex.db`。
+- 下一张为 helper-owned Excel `open_writable` 实现卡；TASK-444 继续保持
+  Blocked，直到实现与人类在场 crash acceptance 完成。
 
 ### 8. 外部证据
 
 - implementation PR：#1009。
 - TASK-449 / PR #1010 已解除 `PL-122`；本分支随后重跑 `cargo deny` 与全部
   docs/governance gates。
-- PR CI / merge / main CI 在本次提交后回填；本执行记录不提前宣称通过。
+- implementation PR #1009 checks 11/11 success；merge
+  `271f37b1b6c60e7b9cbea0b79235d91f8369df48`；post-merge main CI
+  `48217939661` success。
+- 本 Done evidence PR 只追加状态与证据，不递归记录自身 merge hash。
 
 ### 9. 给审阅者的关注点
 
