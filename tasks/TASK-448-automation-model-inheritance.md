@@ -112,6 +112,12 @@ git diff --check
 - `hygiene`：563 files，0E/286W，PASSED。
 - `check-ledger`：0E/0W，PASSED。
 - `git diff --check` clean。
+- implementation PR：#1009。
+- TASK-449 合并后重新运行 `cargo deny check`：PASSED；此前的 yanked
+  `serde_derive 1.0.229` 阻塞已解除。
+- rebased 到包含 TASK-449 的 main 后，`fmt`、`adr-index`、`memory-counts`、
+  `card-check`、`docscan`、`refscan`、`hygiene`、`check-ledger`、
+  `verify-schemas`、`codegen --check` 均 PASSED。
 
 ### 4. DoD 核对
 
@@ -122,7 +128,9 @@ git diff --check
 
 ### 5. 偏差
 
-- 无。
+- 本轮仍有多次 Bash 误用，均为只读查询、差异检查或状态读取；没有把仓库写入、
+  门禁或发布命令交给 Bash。最终严格 audit 数字在 Done evidence PR 中回填，避免
+  在仍有后续工具调用时发布不精确快照。未把未执行内容写成通过。
 
 ### 6. 新增长期记忆
 
@@ -131,11 +139,15 @@ git diff --check
 ### 7. 遗留问题与下一步
 
 - 合并后，新建 automation 时必须执行建后持久化核对。
-- `Cargo.lock` 的 yanked `serde_derive` 阻塞由独立依赖修复处理。
+- 后续批次创建时先读取当前 thread 的完整 `model`，同一批次所有槽位共用该
+  快照，并逐字核对 `automation.toml` / `codex.db`。
 
 ### 8. 外部证据
 
-- PR/CI/merge/main CI 在提交后回填。
+- implementation PR：#1009。
+- TASK-449 / PR #1010 已解除 `PL-122`；本分支随后重跑 `cargo deny` 与全部
+  docs/governance gates。
+- PR CI / merge / main CI 在本次提交后回填；本执行记录不提前宣称通过。
 
 ### 9. 给审阅者的关注点
 
