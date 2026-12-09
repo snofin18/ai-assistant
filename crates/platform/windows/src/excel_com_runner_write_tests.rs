@@ -124,23 +124,6 @@ fn test_write_acceptance_routes_closed_sequence_on_worker() {
 }
 
 #[test]
-fn test_save_helper_writable_open_bridge_uses_owned_process() {
-    let workbook_path = temporary_workbook();
-    let (mut runner, events) = write_runner(false);
-    runner.create_application().expect("create application");
-    let workbook = runner
-        .open_writable_for_save_helper(&workbook_path)
-        .expect("helper writable open");
-    assert_eq!(workbook.owned_process().process_id(), 407);
-    assert_eq!(
-        events.lock().expect("write events").as_slice(),
-        &[WriteEvent::OpenWritable]
-    );
-    runner.close_workbook(&workbook).expect("close workbook");
-    runner.shutdown().expect("shutdown runner");
-}
-
-#[test]
 fn test_write_acceptance_rejects_stale_handle_before_backend() {
     let workbook_path = temporary_workbook();
     let (mut runner, events) = write_runner(false);

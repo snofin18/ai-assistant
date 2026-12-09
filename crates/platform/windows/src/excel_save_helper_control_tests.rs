@@ -98,6 +98,8 @@ struct FakeOpenState {
 struct FakeWritableOpen {
     state: Arc<Mutex<FakeOpenState>>,
     fail: bool,
+    cleanup_fails: bool,
+    cleanup_incident: bool,
 }
 
 impl WritableWorkbookOpen for FakeWritableOpen {
@@ -121,7 +123,19 @@ impl WritableWorkbookOpen for FakeWritableOpen {
             .lock()
             .map_err(|_| control_invalid("fake writable-open state is poisoned"))?
             .cleanup_calls += 1;
-        Ok(())
+        if self.cleanup_fails {
+            self.cleanup_incident = true;
+            Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "injected writable-open cleanup failure",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn take_cleanup_incident(&mut self) -> bool {
+        core::mem::take(&mut self.cleanup_incident)
     }
 }
 
@@ -156,6 +170,8 @@ fn session_with_opener(
         Box::new(FakeWritableOpen {
             state: Arc::clone(&state),
             fail,
+            cleanup_fails: false,
+            cleanup_incident: false,
         }),
     )
     .map(|session| (session, state))
@@ -624,6 +640,76 @@ fn test_writing_journal_failure_cleans_up_opened_workbook_without_advancing() ->
         .map_err(|_| control_invalid("fake writable-open state is poisoned"))?;
     assert_eq!(state.opened_paths, vec![PathBuf::from(WORKBOOK_PATH)]);
     assert_eq!(state.cleanup_calls, 1);
+    Ok(())
+}
+
+#[test]
+fn test_writing_journal_and_cleanup_failures_mark_cleanup_incident() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let state = Arc::new(Mutex::new(FakeOpenState::default()));
+    let mut session = ControlSession::new(
+        helper_identity(),
+        PhaseJournalStore::new(root.path.clone())?,
+        Box::new(FakeWritableOpen {
+            state: Arc::clone(&state),
+            fail: false,
+            cleanup_fails: true,
+            cleanup_incident: false,
+        }),
+    )?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    fs::remove_dir_all(&root.path)
+        .map_err(|error| journal_io_error("remove journal root before open", &root.path, &error))?;
+
+    let error = session
+        .accept(&open_envelope("journal-cleanup-failure"), 100)
+        .err()
+        .ok_or_else(|| control_invalid("journal cleanup failure was accepted"))?;
+    assert_eq!(error.code(), ErrorCode::Fatal);
+    assert!(session.take_cleanup_incident());
+    assert!(!session.take_cleanup_incident());
+    Ok(())
+}
+
+#[test]
+fn test_opener_internal_cleanup_failure_marks_cleanup_incident() -> PlatformResult<()> {
+    struct InternalCleanupFailure {
+        cleanup_incident: bool,
+    }
+
+    impl WritableWorkbookOpen for InternalCleanupFailure {
+        fn open_writable(&mut self, _workbook_path: &Path) -> PlatformResult<ExcelIdentity> {
+            self.cleanup_incident = true;
+            Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "open failed after cleanup also failed",
+            ))
+        }
+
+        fn cleanup_open(&mut self) -> PlatformResult<()> {
+            Ok(())
+        }
+
+        fn take_cleanup_incident(&mut self) -> bool {
+            core::mem::take(&mut self.cleanup_incident)
+        }
+    }
+
+    let root = TestRoot::new()?;
+    let mut session = ControlSession::new(
+        helper_identity(),
+        PhaseJournalStore::new(root.path.clone())?,
+        Box::new(InternalCleanupFailure {
+            cleanup_incident: false,
+        }),
+    )?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    assert!(
+        session
+            .accept(&open_envelope("internal-cleanup-failure"), 100)
+            .is_err()
+    );
+    assert!(session.take_cleanup_incident());
     Ok(())
 }
 

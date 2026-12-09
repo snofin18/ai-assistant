@@ -6,9 +6,9 @@
 #[cfg(windows)]
 use super::api::{calculation_mode, calculation_state};
 use super::{
-    ErrorCode, ExcelCalculationInfo, ExcelCellValueType, ExcelComBackend, ExcelNamedRangeInfo,
-    ExcelNamedRangeScope, ExcelOwnedProcessIdentity, ExcelRangeSelector, ExcelRangeSnapshot,
-    ExcelReadMode, ExcelRuntimeCell, ExcelWorkbookSnapshot, ExcelWorksheetInfo,
+    ErrorCode, ExcelCalculationInfo, ExcelCellValueType, ExcelComBackend, ExcelComRunner,
+    ExcelNamedRangeInfo, ExcelNamedRangeScope, ExcelOwnedProcessIdentity, ExcelRangeSelector,
+    ExcelRangeSnapshot, ExcelReadMode, ExcelRuntimeCell, ExcelWorkbookSnapshot, ExcelWorksheetInfo,
     ExcelWorksheetSelector, MAX_EXCEL_NAMED_RANGES, MAX_EXCEL_RANGE_CELLS, MAX_EXCEL_WORKSHEETS,
     Path, PlatformError, PlatformResult, runner_protocol_error,
 };
@@ -837,4 +837,60 @@ fn member_dispatch_id(
         crate::error::error_from_hresult(error.code().0, &format!("GetIDsOfNames({member_name})"))
     })?;
     Ok(dispatch_id)
+}
+
+#[cfg(windows)]
+impl ExcelComRunner {
+    /// Pins a writable-open path before the helper creates Excel.
+    ///
+    /// The returned file handle deliberately omits delete sharing. Holding it
+    /// across Excel creation prevents another process from replacing,
+    /// renaming, or deleting the validated path during the pre-open window.
+    /// The opened handle and its metadata are checked before it is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ToolInvalidArgs` for non-absolute, non-local, non-`.xlsx`,
+    /// non-file, or replaced paths; race-time filesystem failures retain a
+    /// target/permission error.
+    #[doc(hidden)]
+    pub fn lease_writable_open_path_for_save_helper(
+        workbook_path: impl AsRef<Path>,
+    ) -> PlatformResult<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let canonical = crate::excel_process::validate_workbook_path(workbook_path.as_ref())?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+            .open(&canonical)
+            .map_err(|error| {
+                let code = if error.kind() == std::io::ErrorKind::NotFound {
+                    ErrorCode::TargetNotFound
+                } else if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    ErrorCode::PlatformPermission
+                } else {
+                    ErrorCode::TargetUnresponsive
+                };
+                PlatformError::new(
+                    code,
+                    format!("lease Excel workbook path before helper open failed: {error}"),
+                )
+            })?;
+        let actual = file.metadata().map_err(|error| {
+            PlatformError::new(
+                ErrorCode::TargetUnresponsive,
+                format!("read leased Excel workbook metadata failed: {error}"),
+            )
+        })?;
+        if !actual.is_file() {
+            return Err(PlatformError::new(
+                ErrorCode::ToolInvalidArgs,
+                "leased Excel workbook path must identify a regular file",
+            ));
+        }
+        Ok(file)
+    }
 }

@@ -39,6 +39,7 @@ pub enum HelperExitCode {
     TokenEnvironment = 3,
     PeerIdentity = 4,
     Ipc = 5,
+    CleanupIncident = 6,
 }
 
 impl HelperExitCode {
@@ -56,6 +57,7 @@ pub enum HelperServerError {
     InvalidAuthenticationToken,
     PeerIdentityRejected,
     Ipc,
+    CleanupIncident,
 }
 
 impl HelperServerError {
@@ -68,6 +70,7 @@ impl HelperServerError {
             }
             Self::PeerIdentityRejected => HelperExitCode::PeerIdentity,
             Self::Ipc => HelperExitCode::Ipc,
+            Self::CleanupIncident => HelperExitCode::CleanupIncident,
         }
     }
 }
@@ -295,9 +298,13 @@ fn serve_control_loop<T: Transport>(
         let envelope_bytes = request.payload.as_value().to_string();
         let envelope = ControlEnvelope::parse(envelope_bytes.as_bytes(), now_utc)
             .map_err(|_| HelperServerError::Ipc)?;
-        control
-            .accept(&envelope, now_utc)
-            .map_err(|_| HelperServerError::Ipc)?;
+        if control.accept(&envelope, now_utc).is_err() {
+            return Err(if control.take_cleanup_incident() {
+                HelperServerError::CleanupIncident
+            } else {
+                HelperServerError::Ipc
+            });
+        }
 
         let response_result = (|| {
             let mut response_value = request.payload.as_value().clone();
@@ -345,7 +352,9 @@ fn serve_control_loop<T: Transport>(
                 .map_err(HelperServerError::from)
         })();
         if let Err(error) = response_result {
-            let _ = control.cleanup_uncommitted_open();
+            if control.cleanup_uncommitted_open().is_err() {
+                return Err(HelperServerError::CleanupIncident);
+            }
             return Err(error);
         }
         if control.is_control_closed() {

@@ -20,7 +20,10 @@
 - `crates/platform/windows/src/excel_com_runner_windows.rs`
 - `crates/platform/windows/src/excel_com_runner_write.rs`
 - `crates/platform/windows/src/excel_com_runner_write_tests.rs`
+- `crates/platform/windows/src/excel_com_runner_write_owned_open_tests.rs`
 - `crates/platform/windows/src/bin/assistant-excel-save-helper.rs`
+- `crates/platform/windows/Cargo.toml`
+- `crates/platform/windows/Cargo.toml`
 - `plans/stage-2-excel.md`
 - `docs/memory/facts.md`
 - `MEMORY.md`
@@ -133,21 +136,35 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
   `open_writable_for_save_helper` private-binary bridge，复用既有 STA worker、ownership
   journal、watchdog、identity capture 与失败清理。
 - helper binary 使用真实 `WindowsWritableWorkbookOpen`；测试注入 fake opener，不启动 Excel。
+- writable helper 使用跨进程命名 mutex + Windows kill-on-close job：helper 自己先加入
+  job，再创建 Excel，因此 helper 崩溃时其 Excel 子进程由 OS 一并终止。
+- workbook path 在 runner start 前执行完整 canonical/local/regular-file 校验，并取得
+  不带 delete-sharing 的只读文件 lease；lease 跨 runner start、Excel create/open 持有，
+  阻止校验后的改名、删除和路径替换。
+- kill-on-close job 在 cleanup 时不主动关闭 handle，而是保留到 helper 进程退出；这样
+  OS 仍会终止残留 Excel，同时不会在 Rust 返回前把 helper 自己杀死并伪装为 exit 0。
+- response 构建/发送失败或控制状态机内部 cleanup 失败都会留下显式 incident 标记，
+  最终返回独立 exit code 6，不再被统一映射成 IPC exit code 5。
 - 既有 control-only shutdown、handshake、runner read/write acceptance 行为保持。
 
 ### 3. 验收记录
 
-- `cargo test -p assistant-platform-windows --lib excel_save_helper_control -- --nocapture`
-  -> 13 passed / 0 failed。
-- `cargo test -p assistant-platform-windows --lib excel_com_runner::tests::write_acceptance -- --nocapture`
-  -> 5 passed / 0 failed / 1 human-present real-COM test ignored。
+- `cargo test -p assistant-platform-windows --lib owned_open_tests -- --nocapture`
+  -> 3 passed / 0 failed；包含 path lease 阻止 rename/delete 的 Windows 回归。
+- `cargo test -p assistant-platform-windows --lib excel_save_helper_control::tests -- --nocapture`
+  -> 15 passed / 0 failed；包含 opener 内部 cleanup 与控制状态机 cleanup incident 回归。
 - `cargo test -p assistant-platform-windows --test excel_save_helper_binary -- --nocapture`
   -> 6 passed / 0 failed。
 - `cargo test -p assistant-platform-windows --lib excel_save_helper_handshake_tests -- --nocapture`
   -> 5 passed / 0 failed。
-- `cargo test -p assistant-platform-windows` -> 全部通过；8 个既有真实 GUI/Excel 测试保持 ignored。
+- `cargo test -p assistant-platform-windows` -> 252 passed / 0 failed / 8 ignored；
+  helper binary 6/6、supervisor binary 22/22 与全部契约测试通过。
+- `cargo test --workspace` -> 全 workspace 与 doctests 通过。
+- `cargo fmt --all --check` -> exit 0。
 - `cargo clippy -p assistant-platform-windows --all-targets -- -D warnings` -> exit 0；
   仅有仓库既有 `clippy::assert_is_empty` unknown-lint warning。
+- `cargo clippy --all-targets -- -D warnings` -> exit 0；仅保留同一仓库既有提示。
+- `cargo deny check` -> advisories / bans / licenses / sources 全部 ok。
 - `Get-Process -Name EXCEL` -> 无结果；本轮未启动真实 Excel。
 - `git diff --check` -> clean。
 
@@ -164,7 +181,10 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
 ### 5. 偏差
 
 - 无功能偏差。
-- 本轮仍出现多次 Bash 工具通道误用；最终计数在 evidence PR 统一记录，不能视为已消除。
+- 独立 review 首轮发现“创建前路径校验不足”和“response cleanup 失败被吞”；第二轮又发现
+  kill-on-close job 自终止、accept 内部 cleanup 映射与路径 lease TOCTOU。均已修复，
+  第二轮复核结论为“未发现 P0-P2 问题”。
+- 本轮仍出现 Bash 工具通道误用；最终严格审计计数在 evidence PR 统一记录，不能视为已消除。
 
 ### 6. 新增长期记忆
 
@@ -180,10 +200,13 @@ control-only 回归不变；不启动真实 Excel、不执行 TASK-444 真机验
 ### 8. 外部证据
 
 - implementation PR：#1020。
+- 独立 review：首轮 3 个 P1 + 1 个 P2，第二轮 3 个 P0-P2；全部修复后复核无 P0-P2。
 - PR / CI / merge / main CI 在后续提交与 evidence PR 回填。
 
 ### 9. 给审阅者的关注点
 
 - doc-hidden bridge 是否保持 binary-only 用途，没有形成模型可见能力。
+- path lease 是否始终覆盖 runner start、Excel create/open，且不阻止 Excel 正常读写。
+- helper 是否在保留 kill-on-close job handle 的同时可靠返回 cleanup exit code 6。
 - `writing` journal 是否严格先于 response。
 - response send 失败后是否仍执行 helper-owned workbook cleanup。

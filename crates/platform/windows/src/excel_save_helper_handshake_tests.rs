@@ -46,6 +46,7 @@ impl WritableWorkbookOpen for ControlOnlyWritableOpen {
     }
 
     fn cleanup_open(&mut self) -> PlatformResult<()> {
+        // STUB(TASK-450): this fake opener never creates Excel.
         Ok(())
     }
 }
@@ -158,6 +159,11 @@ fn helper_process_entrypoint() {
 #[test]
 fn test_excel_save_helper_handshake_arguments_are_bounded() {
     assert_eq!(HelperExitCode::Success.status(), 0);
+    assert_eq!(
+        HelperServerError::CleanupIncident.exit_code(),
+        HelperExitCode::CleanupIncident
+    );
+    assert_eq!(HelperExitCode::CleanupIncident.status(), 6);
 
     let unknown = run_from_cli(vec![std::ffi::OsString::from("--run")]);
     assert!(matches!(unknown, Err(HelperServerError::InvalidArguments)));

@@ -251,6 +251,10 @@ fn is_default_ignorable(character: char) -> bool {
     )
 }
 
+#[cfg(all(test, windows))]
+#[path = "excel_com_runner_write_owned_open_tests.rs"]
+mod owned_open_tests;
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {

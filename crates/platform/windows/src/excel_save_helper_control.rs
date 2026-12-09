@@ -61,6 +61,14 @@ pub trait WritableWorkbookOpen {
 
     /// Best-effort cleanup after a post-open failure before Writing commits.
     fn cleanup_open(&mut self) -> PlatformResult<()>;
+
+    /// Returns whether this opener observed a cleanup failure.
+    ///
+    /// Implementations that perform internal cleanup must set this marker when
+    /// cleanup fails so the server can return its dedicated cleanup exit code.
+    fn take_cleanup_incident(&mut self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,6 +381,7 @@ pub struct ControlSession {
     writable_open: Box<dyn WritableWorkbookOpen>,
     open_writable_attempted: bool,
     control_closed: bool,
+    cleanup_incident: bool,
     accepted_request_ids: VecDeque<String>,
     journal: PhaseJournalStore,
 }
@@ -392,6 +401,7 @@ impl ControlSession {
             writable_open,
             open_writable_attempted: false,
             control_closed: false,
+            cleanup_incident: false,
             accepted_request_ids: VecDeque::new(),
             journal,
         })
@@ -517,6 +527,37 @@ impl ControlSession {
         Ok(workbook_path)
     }
 
+    fn open_writable_for_request(
+        &mut self,
+        message_kind: MessageKind,
+        payload: &ControlPayload<'_>,
+    ) -> PlatformResult<Option<(String, ExcelIdentity)>> {
+        if message_kind != MessageKind::OpenWritable {
+            return Ok(None);
+        }
+        let workbook_path = self.open_writable_path(payload)?.to_owned();
+        let excel_identity = match self.writable_open.open_writable(Path::new(&workbook_path)) {
+            Ok(excel_identity) => excel_identity,
+            Err(error) => {
+                self.cleanup_incident = self.writable_open.take_cleanup_incident();
+                return Err(error);
+            }
+        };
+        if let Err(error) = excel_identity.validate() {
+            return match self.writable_open.cleanup_open() {
+                Ok(()) => Err(error),
+                Err(cleanup_error) => {
+                    self.cleanup_incident = true;
+                    Err(PlatformError::new(
+                        ErrorCode::Fatal,
+                        format!("{error}; invalid identity cleanup failed: {cleanup_error}"),
+                    ))
+                }
+            };
+        }
+        Ok(Some((workbook_path, excel_identity)))
+    }
+
     pub(super) fn accept(
         &mut self,
         envelope: &ControlEnvelope,
@@ -543,24 +584,7 @@ impl ControlSession {
         }
         let next_phase = transition(self.phase, envelope.message_kind)?;
         let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
-        let opened_writable = if envelope.message_kind == MessageKind::OpenWritable {
-            let workbook_path = self.open_writable_path(&payload)?.to_owned();
-            let excel_identity = self
-                .writable_open
-                .open_writable(Path::new(&workbook_path))?;
-            if let Err(error) = excel_identity.validate() {
-                return match self.writable_open.cleanup_open() {
-                    Ok(()) => Err(error),
-                    Err(cleanup_error) => Err(PlatformError::new(
-                        ErrorCode::Fatal,
-                        format!("{error}; invalid identity cleanup failed: {cleanup_error}"),
-                    )),
-                };
-            }
-            Some((workbook_path, excel_identity))
-        } else {
-            None
-        };
+        let opened_writable = self.open_writable_for_request(envelope.message_kind, &payload)?;
         let (workbook_path, excel_identity) =
             if let Some((workbook_path, excel_identity)) = opened_writable.as_ref() {
                 (workbook_path.clone(), Some(excel_identity.clone()))
@@ -587,6 +611,7 @@ impl ControlSession {
             if opened_writable.is_some()
                 && let Err(cleanup_error) = self.writable_open.cleanup_open()
             {
+                self.cleanup_incident = true;
                 return Err(PlatformError::new(
                     ErrorCode::Fatal,
                     format!("{error}; writable-open cleanup also failed: {cleanup_error}"),
@@ -623,7 +648,17 @@ impl ControlSession {
         if self.phase != Phase::Writing || self.excel_identity.is_none() {
             return Ok(());
         }
-        self.writable_open.cleanup_open()
+        match self.writable_open.cleanup_open() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.cleanup_incident = true;
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) fn take_cleanup_incident(&mut self) -> bool {
+        core::mem::take(&mut self.cleanup_incident)
     }
 
     pub(super) const fn phase_name(&self) -> &'static str {
