@@ -131,7 +131,7 @@ git diff --check
 
 ### 5. 偏差
 
-- 最终严格 audit：`bash=53 / cmd=0 / missing=0 / unknown=0`。其中绝大多数是
+- 最终严格 audit：`bash=57 / cmd=0 / missing=0 / unknown=0`。其中绝大多数是
   只读查询、差异检查或状态读取；有一次 `commit --amend` + `push` 发布命令误用
   Bash。没有把产品门禁、真实 GUI 或未执行内容写成通过；audit 后改用 PowerShell。
 
