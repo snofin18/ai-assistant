@@ -1,0 +1,144 @@
+# TASK-448 Automation model inheritance from creator session
+
+- 状态：**Review**
+- 阶段：Cross-stage automation governance
+
+---
+
+## write scope
+
+- `tasks/TASK-448-automation-model-inheritance.md`
+- `docs/adr/0119-automation-model-inheritance.md`
+- `docs/adr/README.md`
+- `docs/automation-charter.md`
+- `docs/automations/codex-automations-operations.md`
+- `docs/memory/decisions.md`
+- `docs/memory/facts.md`
+- `MEMORY.md`
+- `LEDGER.md`
+- `PLAN.md`
+- `README.md`
+- `plans/stage-2-excel.md`
+
+## 目标
+
+把“automation 使用建立它的会话当前模型”固化为 Accepted 规则，并同步可执行创建流程。
+
+## In scope
+
+- ADR-0119 Accepted。
+- 创建流程要求读取当前 thread 的 `model` 原值。
+- `automation_update` 必须显式传入该值，建后核对持久化结果。
+- 当前会话无法读取模型时 fail-closed。
+- 同步 charter、operations manual、decisions/facts、MEMORY 与状态文件。
+
+## Out of scope
+
+- 不修改应用默认模型或 `~/.codex/config.toml`。
+- 不创建、更新或删除任何现有 automation。
+- 不修改 `automation_update` 工具 schema。
+- 不调查或修复 upstream `429`。
+- 不追溯重写历史 automation 的 model。
+
+## 必须遵守
+
+1. 模型来源只能是创建 automation 的当前人类 thread 元数据。
+2. 不允许省略 `model` 并使用应用默认值。
+3. 不允许用 config、provider fallback、历史示例或猜测替代。
+4. 持久化后的 `model` 必须与创建前捕获值逐字一致。
+5. 读取失败或不一致必须 fail-closed。
+6. 不在文档中写秘密或 provider 凭据。
+
+## 验收
+
+```powershell
+cargo run -p xtask -- adr-index
+cargo run -p xtask -- memory-counts
+cargo run -p xtask -- card-check
+cargo run -p xtask -- docscan
+cargo run -p xtask -- refscan
+cargo run -p xtask -- hygiene
+cargo run -p xtask -- check-ledger
+git diff --check
+```
+
+预期：ADR-0119 Accepted、next-number 0120；charter/manual 明确要求继承当前
+`thread.model`；memory 计数与实际一致；既有 automation 不被修改。
+
+## DoD
+
+- [ ] ADR-0119、registry、decisions 均为 Accepted/已登记。
+- [ ] charter 与 operations manual 写明三步流程和 fail-closed 条件。
+- [ ] facts 记录当前 thread model 的机器可读来源。
+- [ ] 所有门禁、PR/CI/merge/main CI 证据完成。
+
+## 依赖
+
+- ADR-0029、ADR-0046 Accepted。
+- 人类 2026-12-09 明确要求模型继承创建会话。
+
+---
+
+## 执行记录
+
+### 1. 约束回执
+
+```text
+【任务】TASK-448 Automation model inheritance
+【目标】automation 的 model 必须继承建立它的当前人类 thread
+【write scope】仅：本卡、ADR-0119/README、charter、operations、decisions/facts、MEMORY、LEDGER、PLAN、README、Stage 2
+【铁律】契约先行；不可信输入先校验；创建后 postcondition；不静默回退；不改工具 schema
+【禁止】不改应用默认模型/config；不创建/改/删 automation；不修复 429；不追溯历史
+【验收】ADR/memory/card/doc/ref/hygiene/ledger/diff gates
+【依赖】ADR-0029/0046 Accepted；人类 2026-12-09 明确要求
+【疑问】无
+```
+
+### 2. 实际修改
+
+- 新增 ADR-0119，并同步 registry/decisions。
+- 当前 thread 元数据示例为 `ccs-qianwenai/deepseek-v4.1-flash-1017`。
+- charter 与 operations manual 增加“读取当前 thread model、显式传入、建后核对”流程。
+- 旧“从 config.toml 取 model”规范被替换。
+- 未修改任何现有 automation，也未修改应用默认模型。
+
+### 3. 验收记录
+
+- `adr-index`：108 files，0E/0W，PASSED。
+- `memory-counts`：10 files，0E/1W（既有 paint archive 警告），PASSED。
+- `card-check`：351 files，0E/639W，PASSED。
+- `docscan`：822 files，0E/183W，PASSED。
+- `refscan`：1431 files，0E/0W，PASSED。
+- `hygiene`：563 files，0E/286W，PASSED。
+- `check-ledger`：0E/0W，PASSED。
+- `git diff --check` clean。
+
+### 4. DoD 核对
+
+- [x] ADR-0119、registry、decisions 已完成。
+- [x] charter 与 operations manual 已写明三步流程和 fail-closed 条件。
+- [x] facts 已记录机器可读来源。
+- [ ] 全部门禁、PR/CI/merge/main CI 证据完成。
+
+### 5. 偏差
+
+- 无。
+
+### 6. 新增长期记忆
+
+- ADR-0119 Accepted；当前 thread model 是 automation model 的唯一创建来源。
+
+### 7. 遗留问题与下一步
+
+- 合并后，新建 automation 时必须执行建后持久化核对。
+- `Cargo.lock` 的 yanked `serde_derive` 阻塞由独立依赖修复处理。
+
+### 8. 外部证据
+
+- PR/CI/merge/main CI 在提交后回填。
+
+### 9. 给审阅者的关注点
+
+- 是否仍存在从 config/default/历史值取 model 的旁路。
+- 创建后是否逐字比较持久化 `model`。
+- 读取失败时是否 fail-closed 而不是继续创建。
