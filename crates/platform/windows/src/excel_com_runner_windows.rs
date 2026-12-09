@@ -151,6 +151,10 @@ impl ExcelComBackend for WindowsExcelComBackend {
         self.open_workbook(path, true)
     }
 
+    fn open_writable(&mut self, path: &Path) -> PlatformResult<()> {
+        self.open_workbook(path, false)
+    }
+
     fn read_active_sheet_text(&self, address: &str) -> PlatformResult<String> {
         let workbook = self
             .workbook

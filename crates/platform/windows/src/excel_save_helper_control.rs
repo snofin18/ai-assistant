@@ -1,4 +1,4 @@
-//! Test-only control envelope and durable phase journal for the Excel save helper.
+//! Private control envelope and durable phase journal for the Excel save helper.
 //!
 //! Responsibilities:
 //! - parse and encode the closed ADR-0113 control-message JSON shape;
@@ -7,7 +7,8 @@
 //! - allow a bounded control-only clean shutdown before Excel is owned.
 //!
 //! Boundaries:
-//! - no process launch, `NamedPipe` control loop, Excel, COM, save, or rollback;
+//! - Excel ownership is delegated through the narrow writable-open port;
+//! - no process launch, `NamedPipe` control loop, save, or rollback;
 //! - no public API or production surface;
 //! - no generic operation or arbitrary COM member dispatch.
 //!
@@ -45,7 +46,22 @@ mod payload;
 use journal::PhaseJournalStore;
 #[cfg(test)]
 use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, journal_io_error};
-use payload::{ControlPayload, ExcelIdentity, encode_excel_identity, parse_control_payload};
+use payload::{ControlPayload, parse_control_payload};
+pub use payload::{ExcelIdentity, encode_excel_identity};
+
+/// Narrow port through which the helper opens its own writable workbook.
+///
+/// The control state machine validates and journals the operation; the port is
+/// solely responsible for creating/opening Excel and returning the identity
+/// observed from that owned process. Implementations must fail closed rather
+/// than accepting a Host-supplied identity.
+pub trait WritableWorkbookOpen {
+    /// Creates or opens the helper-owned writable workbook.
+    fn open_writable(&mut self, workbook_path: &Path) -> PlatformResult<ExcelIdentity>;
+
+    /// Best-effort cleanup after a post-open failure before Writing commits.
+    fn cleanup_open(&mut self) -> PlatformResult<()>;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MessageKind {
@@ -354,6 +370,7 @@ pub struct ControlSession {
     trusted_helper_identity: HelperIdentity,
     bound_session: Option<BoundSession>,
     excel_identity: Option<ExcelIdentity>,
+    writable_open: Box<dyn WritableWorkbookOpen>,
     open_writable_attempted: bool,
     control_closed: bool,
     accepted_request_ids: VecDeque<String>,
@@ -364,6 +381,7 @@ impl ControlSession {
     fn new(
         trusted_helper_identity: HelperIdentity,
         journal: PhaseJournalStore,
+        writable_open: Box<dyn WritableWorkbookOpen>,
     ) -> PlatformResult<Self> {
         trusted_helper_identity.validate()?;
         Ok(Self {
@@ -371,6 +389,7 @@ impl ControlSession {
             trusted_helper_identity,
             bound_session: None,
             excel_identity: None,
+            writable_open,
             open_writable_attempted: false,
             control_closed: false,
             accepted_request_ids: VecDeque::new(),
@@ -381,6 +400,7 @@ impl ControlSession {
     pub(super) fn new_for_process(
         pipe_nonce: String,
         journal_root: PathBuf,
+        writable_open: Box<dyn WritableWorkbookOpen>,
     ) -> PlatformResult<Self> {
         let identity = HelperIdentity {
             process_id: std::process::id(),
@@ -396,7 +416,11 @@ impl ControlSession {
                 .into_owned(),
             pipe_nonce,
         };
-        Self::new(identity, PhaseJournalStore::new(journal_root)?)
+        Self::new(
+            identity,
+            PhaseJournalStore::new(journal_root)?,
+            writable_open,
+        )
     }
 
     fn validate_request_sequence(&self, envelope: &ControlEnvelope) -> PlatformResult<()> {
@@ -457,20 +481,6 @@ impl ControlSession {
             (ControlPayload::StartSession { workbook_path }, None) => {
                 Ok(((*workbook_path).to_owned(), None))
             }
-            (
-                ControlPayload::OpenWritable {
-                    workbook_path,
-                    excel_identity,
-                },
-                Some(bound),
-            ) => {
-                if bound.workbook_path != *workbook_path {
-                    return Err(control_invalid(
-                        "Excel save helper open_writable workbook path drifted from start_session",
-                    ));
-                }
-                Ok(((*workbook_path).to_owned(), Some(excel_identity.clone())))
-            }
             (_, Some(bound)) => {
                 let excel_identity = if envelope.message_kind == MessageKind::Heartbeat {
                     self.excel_identity.clone()
@@ -485,6 +495,26 @@ impl ControlSession {
                 "Excel save helper request arrived before start_session",
             )),
         }
+    }
+
+    fn open_writable_path<'path>(
+        &self,
+        payload: &ControlPayload<'path>,
+    ) -> PlatformResult<&'path str> {
+        let ControlPayload::OpenWritable { workbook_path } = payload else {
+            return Err(control_invalid(
+                "Excel save helper open_writable payload is missing",
+            ));
+        };
+        let bound = self.bound_session.as_ref().ok_or_else(|| {
+            control_invalid("Excel save helper request arrived before start_session")
+        })?;
+        if bound.workbook_path != *workbook_path {
+            return Err(control_invalid(
+                "Excel save helper open_writable workbook path drifted from start_session",
+            ));
+        }
+        Ok(workbook_path)
     }
 
     pub(super) fn accept(
@@ -513,7 +543,30 @@ impl ControlSession {
         }
         let next_phase = transition(self.phase, envelope.message_kind)?;
         let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
-        let (workbook_path, excel_identity) = self.resolve_journal_values(envelope, &payload)?;
+        let opened_writable = if envelope.message_kind == MessageKind::OpenWritable {
+            let workbook_path = self.open_writable_path(&payload)?.to_owned();
+            let excel_identity = self
+                .writable_open
+                .open_writable(Path::new(&workbook_path))?;
+            if let Err(error) = excel_identity.validate() {
+                return match self.writable_open.cleanup_open() {
+                    Ok(()) => Err(error),
+                    Err(cleanup_error) => Err(PlatformError::new(
+                        ErrorCode::Fatal,
+                        format!("{error}; invalid identity cleanup failed: {cleanup_error}"),
+                    )),
+                };
+            }
+            Some((workbook_path, excel_identity))
+        } else {
+            None
+        };
+        let (workbook_path, excel_identity) =
+            if let Some((workbook_path, excel_identity)) = opened_writable.as_ref() {
+                (workbook_path.clone(), Some(excel_identity.clone()))
+            } else {
+                self.resolve_journal_values(envelope, &payload)?
+            };
         let binding = JournalBinding {
             request_id: &envelope.request_id,
             task_id: envelope.task_id,
@@ -523,14 +576,29 @@ impl ControlSession {
             excel_identity: excel_identity.as_ref(),
             deadline_utc: envelope.request_deadline_utc,
         };
+        let mut publish_error = None;
         for phase in phases {
-            self.journal.publish(phase, &binding, now_utc)?;
+            if let Err(error) = self.journal.publish(phase, &binding, now_utc) {
+                publish_error = Some(error);
+                break;
+            }
+        }
+        if let Some(error) = publish_error {
+            if opened_writable.is_some()
+                && let Err(cleanup_error) = self.writable_open.cleanup_open()
+            {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("{error}; writable-open cleanup also failed: {cleanup_error}"),
+                ));
+            }
+            return Err(error);
         }
         if envelope.message_kind == MessageKind::StartSession {
             self.bound_session = Some(BoundSession::from_envelope(envelope, workbook_path));
         }
-        if envelope.message_kind == MessageKind::OpenWritable {
-            self.excel_identity = excel_identity;
+        if let Some((_, opened_identity)) = opened_writable {
+            self.excel_identity = Some(opened_identity);
         }
         self.phase = next_phase;
         self.accepted_request_ids
@@ -540,6 +608,22 @@ impl ControlSession {
 
     pub(super) const fn is_control_closed(&self) -> bool {
         self.control_closed
+    }
+
+    pub(super) fn accepted_excel_identity(
+        &self,
+        envelope: &ControlEnvelope,
+    ) -> Option<&ExcelIdentity> {
+        (envelope.message_kind == MessageKind::OpenWritable)
+            .then_some(self.excel_identity.as_ref())
+            .flatten()
+    }
+
+    pub(super) fn cleanup_uncommitted_open(&mut self) -> PlatformResult<()> {
+        if self.phase != Phase::Writing || self.excel_identity.is_none() {
+            return Ok(());
+        }
+        self.writable_open.cleanup_open()
     }
 
     pub(super) const fn phase_name(&self) -> &'static str {

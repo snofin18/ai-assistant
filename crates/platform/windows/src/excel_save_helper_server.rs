@@ -7,21 +7,21 @@
 //! - reuse `assistant-ipc` framing, version, token, and deadline checks.
 //!
 //! Boundaries:
-//! - no Excel, COM, workbook, journal, shadow, save, rollback, or tool surface;
+//! - writable Excel ownership is delegated to an injected private opener;
+//! - no workbook read/shadow/save/rollback or model-visible tool surface;
 //! - no generic command execution and no second IPC framing implementation.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::excel_save_helper_control::{ControlEnvelope, ControlSession, WritableWorkbookOpen};
 use assistant_ipc::{
     IpcError, LocalControlChannel, LocalControlPayload, LocalControlResponse, NamedPipeTransport,
     Transport, WireMessage, generate_session_id, local_control_excel_save_helper_capability,
     local_control_excel_save_helper_is_negotiated, peer_process_image_path, server_handshake,
     validate_authentication_token,
 };
-
-use crate::excel_save_helper_control::{ControlEnvelope, ControlSession};
 
 const MAX_PIPE_NAME_BYTES: usize = 200;
 const MAX_TOKEN_ENV_NAME_BYTES: usize = 128;
@@ -122,13 +122,14 @@ impl HelperOptions {
     }
 }
 
-/// Run the helper from command-line arguments.
-pub fn run_from_cli(
+/// Run the helper with an injected writable-open implementation.
+pub fn run_from_cli_with_writable_open(
     arguments: impl IntoIterator<Item = OsString>,
+    writable_open: Box<dyn WritableWorkbookOpen>,
 ) -> Result<(), HelperServerError> {
     let options = parse_arguments(arguments)?;
     let token = read_token(&options.token_environment_variable)?;
-    serve_once(&options, &token)
+    serve_once_with_writable_open(&options, &token, writable_open)
 }
 
 /// Parse the fixed helper command line.
@@ -228,8 +229,12 @@ fn take_required<T>(value: Option<T>) -> Result<T, HelperServerError> {
     value.ok_or(HelperServerError::InvalidArguments)
 }
 
-/// Serve one real `assistant-ipc` handshake.
-pub fn serve_once(options: &HelperOptions, token: &str) -> Result<(), HelperServerError> {
+/// Serve one handshake with an injected writable-open implementation.
+pub fn serve_once_with_writable_open(
+    options: &HelperOptions,
+    token: &str,
+    writable_open: Box<dyn WritableWorkbookOpen>,
+) -> Result<(), HelperServerError> {
     validate_authentication_token(token)
         .map_err(|_| HelperServerError::InvalidAuthenticationToken)?;
 
@@ -264,9 +269,12 @@ pub fn serve_once(options: &HelperOptions, token: &str) -> Result<(), HelperServ
         }
     })?;
 
-    let mut control =
-        ControlSession::new_for_process(options.pipe_name.clone(), options.journal_root.clone())
-            .map_err(|_| HelperServerError::Ipc)?;
+    let mut control = ControlSession::new_for_process(
+        options.pipe_name.clone(),
+        options.journal_root.clone(),
+        writable_open,
+    )
+    .map_err(|_| HelperServerError::Ipc)?;
     serve_control_loop(&mut transport, options, &mut control)
 }
 
@@ -291,30 +299,55 @@ fn serve_control_loop<T: Transport>(
             .accept(&envelope, now_utc)
             .map_err(|_| HelperServerError::Ipc)?;
 
-        let mut response_value = request.payload.as_value().clone();
-        let fields = response_value
-            .as_object_mut()
-            .ok_or(HelperServerError::Ipc)?;
-        fields.clear();
-        let operation = if control.is_control_closed() {
-            "control_closed"
-        } else {
-            "accepted"
-        };
-        fields.insert("operation".to_owned(), operation.into());
-        fields.insert("phase".to_owned(), control.phase_name().into());
-        fields.insert(
-            "control_closed".to_owned(),
-            control.is_control_closed().into(),
-        );
-        let response_payload =
-            LocalControlPayload::new(response_value).map_err(HelperServerError::from)?;
-        let response =
-            LocalControlResponse::new(request.channel, request.request_id, response_payload);
-        transport.send(
-            &WireMessage::LocalControlResponse(response),
-            options.timeout,
-        )?;
+        let response_result = (|| {
+            let mut response_value = request.payload.as_value().clone();
+            let fields = response_value
+                .as_object_mut()
+                .ok_or(HelperServerError::Ipc)?;
+            fields.clear();
+            let operation = if control.is_control_closed() {
+                "control_closed"
+            } else {
+                "accepted"
+            };
+            fields.insert("operation".to_owned(), operation.into());
+            fields.insert("phase".to_owned(), control.phase_name().into());
+            fields.insert(
+                "control_closed".to_owned(),
+                control.is_control_closed().into(),
+            );
+            if let Some(excel_identity) = control.accepted_excel_identity(&envelope) {
+                let mut identity_value = request.payload.as_value().clone();
+                let identity_fields = identity_value
+                    .as_object_mut()
+                    .ok_or(HelperServerError::Ipc)?;
+                identity_fields.clear();
+                identity_fields.insert("process_id".to_owned(), excel_identity.process_id.into());
+                identity_fields.insert(
+                    "start_time_100ns".to_owned(),
+                    excel_identity.start_time_100ns.into(),
+                );
+                identity_fields.insert(
+                    "executable_path".to_owned(),
+                    excel_identity.executable_path.clone().into(),
+                );
+                fields.insert("excel_identity".to_owned(), identity_value);
+            }
+            let response_payload =
+                LocalControlPayload::new(response_value).map_err(HelperServerError::from)?;
+            let response =
+                LocalControlResponse::new(request.channel, request.request_id, response_payload);
+            transport
+                .send(
+                    &WireMessage::LocalControlResponse(response),
+                    options.timeout,
+                )
+                .map_err(HelperServerError::from)
+        })();
+        if let Err(error) = response_result {
+            let _ = control.cleanup_uncommitted_open();
+            return Err(error);
+        }
         if control.is_control_closed() {
             // `DisconnectNamedPipe` discards unread bytes. Give a local client
             // one bounded drain window before returning and closing the server

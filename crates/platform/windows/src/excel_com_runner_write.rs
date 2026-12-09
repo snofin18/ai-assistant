@@ -17,9 +17,9 @@
 //! 3. COM objects and property-put arguments never leave the worker thread.
 
 use super::{
-    ErrorCode, ExcelComBackend, ExcelComRunner, ExcelRangeSelector, ExcelWorkbookHandle,
-    OpenWorkbookState, Path, PathBuf, PlatformError, PlatformResult, RunnerCommand, RunnerState,
-    RunnerValue, runner_protocol_error,
+    ErrorCode, ExcelComBackend, ExcelComRunner, ExcelRangeSelector, ExcelWorkbookHandle, Path,
+    PathBuf, PlatformError, PlatformResult, RunnerCommand, RunnerState, RunnerValue,
+    runner_protocol_error,
 };
 
 /// Maximum UTF-8 bytes accepted for one scalar text assignment.
@@ -160,34 +160,14 @@ impl RunnerState {
         validate_backend_request(self, request)?;
         if let ExcelWriteAcceptanceRequest::OpenWritable { path } = request {
             backend.execute_write_acceptance(request)?;
-            return self.open_writable_handle(path);
+            return self
+                .open_writable_handle(path)
+                .map(RunnerValue::WorkbookOpened);
         }
         let (runner_id, session_id) = request_identity(request)?;
         self.workbook_for(runner_id, session_id)?;
         backend.execute_write_acceptance(request)?;
         Ok(RunnerValue::Unit)
-    }
-
-    fn open_writable_handle(&mut self, path: &Path) -> super::RunnerResponse {
-        let session_id = self
-            .next_session_id
-            .checked_add(1)
-            .ok_or_else(|| runner_protocol_error("Excel workbook session id overflowed"))?;
-        self.next_session_id = session_id;
-        let owned_process = self.owned_process.clone().ok_or_else(|| {
-            runner_protocol_error("Excel COM runner has no owned process identity")
-        })?;
-        let workbook = ExcelWorkbookHandle {
-            runner_id: self.runner_id,
-            session_id,
-            canonical_path: path.to_path_buf(),
-            owned_process,
-        };
-        self.workbook = Some(OpenWorkbookState {
-            session_id,
-            canonical_path: path.to_path_buf(),
-        });
-        Ok(RunnerValue::WorkbookOpened(workbook))
     }
 }
 

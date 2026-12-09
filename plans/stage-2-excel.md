@@ -5,6 +5,7 @@
 > TASK-447 **Done**：人类已批准 ADR-0118；ADR 已转 Accepted、同步 workflow spec，并关闭 `PL-121` / `DRIFT-444-1`。TASK-444 仍 Blocked，等待 helper 实现和真实验收。
 > TASK-449 **Done**：`serde` / `serde_core` / `serde_derive` 升至 `1.0.230`，fresh `cargo deny` 与 post-merge main CI 均通过。
 > TASK-448 **Done**：ADR-0119 Accepted，要求 automation 的 model 继承建立它的当前人类 thread，禁止应用默认、配置默认、历史值或猜测；PR #1009 / main CI `48217939661` 已完成。
+> TASK-450 **Review**：`open_writable` 已改为 helper-owned；request 只带 workbook path，helper 自己创建 Excel、捕获 identity、先写 `writing` journal 再返回同值 identity。
 > 周期 6~8 周　状态：**InProgress（2026-12-08）**；Stage 1 已完成；TASK-395 / TASK-396 / TASK-397 / TASK-398 / TASK-399 / TASK-400 / TASK-401 / TASK-402 / TASK-403 / TASK-404 / TASK-405 / TASK-406 / TASK-407 / TASK-408 / TASK-409 / TASK-410 / TASK-411 / TASK-412 / TASK-413 / TASK-414 / TASK-415 / TASK-421 / TASK-422 / TASK-423 / TASK-424 / TASK-425 / TASK-426 / TASK-427 / TASK-428 / TASK-429 / TASK-430 / TASK-431 / TASK-432 已完成；TASK-433 / TASK-434 / TASK-435 / TASK-436 / TASK-437 / TASK-438 / TASK-439 / TASK-440 / TASK-441 / TASK-445 / TASK-442 / TASK-443 已完成；ADR-0113/0114/0115/0116/0117 Accepted；production control loop、真实 Host/helper crash acceptance、COM save 与 Tool surface 继续关闭。
 > 2026-11-23 automation 运行日已由 PR #817 收口；TASK-397 的 typed `HandlerFailure`
 > 错误桥已由 PR #819 merge `2c412d5` / main CI `45305239489` success 合入，TASK-395 恢复 Ready。
@@ -219,6 +220,7 @@
 | 7k ADR-0118 acceptance | **TASK-447 ✅** | Excel T2.2 / governance | `tasks/TASK-447-adr-0118-acceptance.md` | Done：ADR-0118 转 Accepted；`open_writable` 请求只带 workbook path，helper 捕获完整 identity、先发布 `writing` 再返回 response；sync workflow spec/decisions/MEMORY；PR #1006 checks 11/11，merge `14b9c4c` / main CI `48012403614` success；`PL-121` 闭环，TASK-444 仍 Blocked |
 | 7m serde_derive yanked remediation | **TASK-449 ✅** | Dependency governance | `tasks/TASK-449-serde-derive-yanked-remediation.md` | Done：`serde` / `serde_core` / `serde_derive` 1.0.229 → 1.0.230；PR #1010 checks 11/11，merge `3eab1de` / main CI `48209368878` success；不修改版本范围、产品代码、断言或安全策略 |
 | 7l automation model inheritance | **TASK-448 ✅** | Automation governance | `tasks/TASK-448-automation-model-inheritance.md` | Done：ADR-0119 Accepted；创建 automation 前读取当前人类 thread 的 `model` 原值，显式传入并建后逐字核对；禁止默认/配置/历史/猜测，失败即 fail-closed；PR #1009 checks 11/11，merge `271f37b` / main CI `48217939661` success |
+| 7n helper-owned writable open | **TASK-450 Review** | Windows platform / Excel helper | `tasks/TASK-450-excel-helper-owned-writable-open.md` | Review：request 只带 workbook path；helper 通过既有 runner 创建 Excel、捕获完整 identity、先写 `writing` journal 再返回同值响应；fake opener 覆盖失败清理，真实 crash acceptance 仍归 TASK-444 |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 

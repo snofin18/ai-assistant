@@ -181,6 +181,71 @@ impl RunnerState {
             &owned_process,
         )?;
         backend.open_read_only(path)?;
+        Ok(RunnerValue::WorkbookOpened(self.open_workbook_handle(
+            path,
+            session_id,
+            owned_process,
+        )))
+    }
+
+    pub(super) fn open_writable<B>(&mut self, backend: &mut B, path: &Path) -> RunnerResponse
+    where
+        B: ExcelComBackend,
+    {
+        if !self.created || self.closed {
+            return Err(runner_protocol_error(
+                "Excel COM application must be active before opening a writable workbook",
+            ));
+        }
+        if self.workbook.is_some() {
+            return Err(runner_protocol_error(
+                "Excel COM runner already owns an open workbook",
+            ));
+        }
+        let session_id = self
+            .next_session_id
+            .checked_add(1)
+            .ok_or_else(|| runner_protocol_error("Excel workbook session id overflowed"))?;
+        self.next_session_id = session_id;
+        let owned_process = self.owned_process.clone().ok_or_else(|| {
+            runner_protocol_error("Excel COM runner has no owned process identity")
+        })?;
+        self.publish_journal(
+            ExcelOwnershipJournalPhase::Opening,
+            session_id,
+            Some(path),
+            &owned_process,
+        )?;
+        backend.open_writable(path)?;
+        Ok(RunnerValue::WorkbookOpened(self.open_workbook_handle(
+            path,
+            session_id,
+            owned_process,
+        )))
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_writable_handle(
+        &mut self,
+        path: &Path,
+    ) -> PlatformResult<ExcelWorkbookHandle> {
+        let session_id = self
+            .next_session_id
+            .checked_add(1)
+            .ok_or_else(|| runner_protocol_error("Excel workbook session id overflowed"))?;
+        self.next_session_id = session_id;
+        let owned_process = self.owned_process.clone().ok_or_else(|| {
+            runner_protocol_error("Excel COM runner has no owned process identity")
+        })?;
+        Ok(self.open_workbook_handle(path, session_id, owned_process))
+    }
+
+    fn open_workbook_handle(
+        &mut self,
+        path: &Path,
+        session_id: u64,
+        owned_process: ExcelOwnedProcessIdentity,
+    ) -> ExcelWorkbookHandle {
         let workbook = ExcelWorkbookHandle {
             runner_id: self.runner_id,
             session_id,
@@ -191,7 +256,7 @@ impl RunnerState {
             session_id,
             canonical_path: path.to_path_buf(),
         });
-        Ok(RunnerValue::WorkbookOpened(workbook))
+        workbook
     }
 
     pub(super) fn read_active_sheet_text<B>(

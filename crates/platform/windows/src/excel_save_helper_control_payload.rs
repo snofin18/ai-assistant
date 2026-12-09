@@ -2,8 +2,8 @@
 //!
 //! Responsibilities:
 //! - parse `start_session` and `open_writable` payloads before state changes;
-//! - bind workbook path and Excel process identity to the control envelope;
-//! - encode/decode the private Excel identity used by phase journal tests.
+//! - bind the workbook path to the control envelope;
+//! - encode the private Excel identity used by phase journals and responses.
 //!
 //! Boundaries:
 //! - no process launch, IPC loop, Excel, COM, save, rollback or production API;
@@ -19,7 +19,7 @@ use crate::cdp::{JsonValue, object, string, unsigned};
 
 use super::{
     ControlEnvelope, MAX_EXECUTABLE_PATH_BYTES, MAX_WORKBOOK_PATH_BYTES, MessageKind,
-    control_invalid, exact_object, required_string, required_u64, required_value,
+    control_invalid, exact_object, required_string,
 };
 
 /// Complete Excel process identity bound to one writable save-helper session.
@@ -35,7 +35,7 @@ pub struct ExcelIdentity {
 }
 
 impl ExcelIdentity {
-    fn validate(&self) -> PlatformResult<()> {
+    pub(super) fn validate(&self) -> PlatformResult<()> {
         if self.process_id == 0
             || self.start_time_100ns == 0
             || self.executable_path.is_empty()
@@ -57,13 +57,8 @@ impl ExcelIdentity {
 /// complete Excel identity data. Parsing is pure, idempotent, and returns
 /// `ToolInvalidArgs` for malformed input rather than applying defaults.
 pub enum ControlPayload<'a> {
-    StartSession {
-        workbook_path: &'a str,
-    },
-    OpenWritable {
-        workbook_path: &'a str,
-        excel_identity: ExcelIdentity,
-    },
+    StartSession { workbook_path: &'a str },
+    OpenWritable { workbook_path: &'a str },
     Other,
 }
 
@@ -103,17 +98,13 @@ fn parse_start_session(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>
 fn parse_open_writable(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>> {
     let fields = exact_object(
         payload,
-        &["operation", "workbook_path", "excel_identity"],
+        &["operation", "workbook_path"],
         "Excel save helper open_writable payload",
     )?;
     require_operation(fields, MessageKind::OpenWritable)?;
     let workbook_path = required_string(fields, "workbook_path")?;
     validate_workbook_path(workbook_path)?;
-    let excel_identity = parse_excel_identity(required_value(fields, "excel_identity")?)?;
-    Ok(ControlPayload::OpenWritable {
-        workbook_path,
-        excel_identity,
-    })
+    Ok(ControlPayload::OpenWritable { workbook_path })
 }
 
 fn require_operation(
@@ -163,20 +154,4 @@ pub fn encode_excel_identity(identity: &ExcelIdentity) -> JsonValue {
         ("start_time_100ns", unsigned(identity.start_time_100ns)),
         ("executable_path", string(identity.executable_path.clone())),
     ])
-}
-
-fn parse_excel_identity(value: &JsonValue) -> PlatformResult<ExcelIdentity> {
-    let fields = exact_object(
-        value,
-        &["process_id", "start_time_100ns", "executable_path"],
-        "Excel save helper Excel identity",
-    )?;
-    let identity = ExcelIdentity {
-        process_id: u32::try_from(required_u64(fields, "process_id")?)
-            .map_err(|_| control_invalid("Excel save helper Excel process id exceeds u32"))?,
-        start_time_100ns: required_u64(fields, "start_time_100ns")?,
-        executable_path: required_string(fields, "executable_path")?.to_owned(),
-    };
-    identity.validate()?;
-    Ok(identity)
 }

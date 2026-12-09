@@ -17,10 +17,13 @@ use assistant_ipc::{
     IpcError, NamedPipeTransport, ServerHello, Transport, client_handshake, generate_session_id,
     local_control_excel_save_helper_capability,
 };
+use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
 use crate::excel_process::{ExcelProcessIdentity, process_identity};
+use crate::excel_save_helper_control::{ExcelIdentity, WritableWorkbookOpen};
 use crate::excel_save_helper_server::{
-    HelperExitCode, HelperOptions, HelperServerError, parse_arguments, run_from_cli, serve_once,
+    HelperExitCode, HelperOptions, HelperServerError, parse_arguments,
+    run_from_cli_with_writable_open, serve_once_with_writable_open,
 };
 
 const CHILD_MODE_ENVIRONMENT: &str = "TASK423_HELPER_MODE";
@@ -31,6 +34,31 @@ const CHILD_TIMEOUT_ENVIRONMENT: &str = "TASK423_HELPER_TIMEOUT_MS";
 const CHILD_TOKEN_ENVIRONMENT: &str = "TASK423_HELPER_TOKEN";
 const CHILD_TEST_NAME: &str = "excel_save_helper_handshake_tests::helper_process_entrypoint";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct ControlOnlyWritableOpen;
+
+impl WritableWorkbookOpen for ControlOnlyWritableOpen {
+    fn open_writable(&mut self, _workbook_path: &Path) -> PlatformResult<ExcelIdentity> {
+        Err(PlatformError::new(
+            ErrorCode::CapabilityMissing,
+            "handshake test helper does not own Excel",
+        ))
+    }
+
+    fn cleanup_open(&mut self) -> PlatformResult<()> {
+        Ok(())
+    }
+}
+
+fn run_from_cli(
+    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<(), HelperServerError> {
+    run_from_cli_with_writable_open(arguments, Box::new(ControlOnlyWritableOpen))
+}
+
+fn serve_once(options: &HelperOptions, token: &str) -> Result<(), HelperServerError> {
+    serve_once_with_writable_open(options, token, Box::new(ControlOnlyWritableOpen))
+}
 
 struct HelperConfiguration {
     pipe_name: String,

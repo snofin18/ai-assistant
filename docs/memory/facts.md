@@ -306,3 +306,4 @@
 ## 2026-12-09 追加
 
 - [2026-12-09][FACT][src:Codex thread metadata] **当前会话模型可通过 thread 元数据读取完整机器值**：本次 `read_thread(includeTurns=false)` 返回 `model=ccs-qianwenai/deepseek-v4.1-flash-1017`。automation 创建必须使用该值而不是 plain slug、config 默认或历史示例；完整值属于当次会话，不得写成跨会话固定常量。
+- [2026-12-09][FACT][src:TASK-450 helper/control runner tests] **Excel save-helper 的 writable open 已改为 helper-owned private bridge**：`open_writable` request 只接收 `workbook_path`；helper binary 通过 doc-hidden `ExcelComRunner::open_writable_for_save_helper` 创建并持有 Excel，从 owned process 捕获完整 identity，成功发布 `writing` journal 后才返回同值响应。fake opener 测试覆盖 host identity 拒绝、open/journal/response 失败与 cleanup；这些测试不启动真实 Excel，TASK-444 的人类在场 crash acceptance 仍未执行。
