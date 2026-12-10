@@ -1,6 +1,6 @@
 # TASK-444 Excel Host/helper real crash acceptance
 
-- 状态：**Blocked**
+- 状态：**Review**
 - 阶段：Stage 2 Excel T2.2 / human-present real crash acceptance
 
 ---
@@ -201,3 +201,67 @@ Open/Close/Quit hang、incident、文件 digest 不变和最终 `EXCEL.EXE=0` �
 - 本卡继续保持 **Blocked**：下一步必须先实现真实 helper-owned Excel create/open、
   identity capture、`writing` journal 与 identity response，再执行人类在场的 Host
   kill/restart、helper crash、hang、digest 与最终 `EXCEL.EXE=0` 验收。
+
+### 11. 人类在场真实验收（2026-12-10）
+
+- 人类明确确认在场并授权仓库外临时工作簿
+  `C:\Users\fexfe\AppData\Local\Temp\task444-human-acceptance.xlsx`。
+- fixture：4,879 bytes；生成前后均确认 `EXCEL.EXE=0`；SHA-256
+  `e1eea64f4b8027b2cc7050a4f8ac36395fa4e2ff5ec3b204a488252dfcfc939c`。
+- 验收 harness 仅存在于 ignored `target/task444-harness`。它调用 production
+  `assemble_production_host_with_recovery`、真实 `WindowsPlatform`、
+  `WindowsRecoveryProvider` 和真实 `assistant-excel-save-helper.exe`；没有提交测试代码，
+  没有手写 journal、手工 Excel identity、fake journal 或 test-only supervisor。
+
+Host kill/restart：
+
+- run：`target/task444-runs/host-kill-20261210-152453`。
+- helper-owned open 成功，journal phases 为 `starting` / `open` / `writing`；live Host
+  PID `20812`、helper PID `17852`、Excel PID `20968`，journal 中 Excel
+  PID/FILETIME/path 与 live process 一致。
+- 强制终止 Host 后 helper=0、Excel=0，3 份 journal 保留。
+- 新 Host assembly 的 startup sweep 对 `Writing` family 执行 `RemovedJournal`，
+  `remaining_files=0`、issues 为空；最终 journal=0、`EXCEL.EXE=0`。
+
+helper crash：
+
+- run：`target/task444-runs/helper-crash-20261210-152514`。
+- Host PID `12008`、helper PID `9136`、Excel PID `33360`；崩溃前 journal Excel
+  identity 与 live Excel FILETIME 完整匹配。
+- 强制终止 helper 后 helper=0，Excel PID `33360` 成为真实 orphan，3 份 journal 保留。
+- 终止旧 Host 后重启 execution Host；startup sweep 返回
+  `phase=Writing, identity_matched=true, action=TerminatedProcessTree,
+  remaining_files=0`、issues 为空；最终 journal=0、`EXCEL.EXE=0`。
+
+Open/Close/Quit 有界失败：
+
+- Open：`target/task444-runs/open-timeout-20261210-153037`；helper timeout 1,500 ms，
+  实测约 2.1 s 后 exit code 5，保留 `starting` / `open` 2 份 journal，Excel=0。
+  startup sweep 因 Open phase 没有 Excel identity，按 fail-closed 规则返回
+  `TargetUnresponsive` + `RetainedJournal` incident；没有猜测删除 journal。
+- Close：`target/task444-runs/close-timeout-20261210-153006`；真实 helper-owned Excel
+  进入 `Closing`，helper exit code 5，实测 7,793 ms；Excel=0，startup sweep 对
+  `Closing` family 执行 `RemovedJournal`，最终 journal=0。
+- Quit：`target/task444-runs/quit-timeout-20261210-153014`；真实 helper-owned Excel
+  进入 `Terminal`，helper exit code 5，实测 5,091 ms；Excel=0，startup sweep 对
+  `Terminal` family 执行 `RemovedJournal`，最终 journal=0。
+- 专项 timeout/reap 与 cleanup incident 用例：
+  `test_excel_save_helper_binary_accept_timeout_is_exit_five`、
+  `test_supervisor_observes_bounded_helper_timeout_and_reaps`、
+  `test_writing_journal_and_cleanup_failures_mark_cleanup_incident`、
+  `test_opener_internal_cleanup_failure_marks_cleanup_incident` 均 `1 passed / 0 failed`。
+
+最终采样：
+
+- 工作簿 SHA-256 仍为
+  `e1eea64f4b8027b2cc7050a4f8ac36395fa4e2ff5ec3b204a488252dfcfc939c`，没有被隐式覆盖。
+- 所有验收 run 结束后 `EXCEL.EXE=0`、`assistant-excel-save-helper=0`。
+- 未改 production `tools.json`、ToolBus、rollback、assembly Excel 或 COM save；
+  上述 surface 继续保持关闭。
+
+### 12. Review 状态
+
+- 本节的真实进程、journal、identity、recovery action、timeout 与 digest 证据已满足
+  DoD；本 PR 先把任务卡推进到 **Review** 并记录实现/证据。
+- merge hash、post-merge CI 与最终 Done 状态留给独立 evidence backfill PR 完成，
+  避免把尚未发生的合并结果写成已通过。
