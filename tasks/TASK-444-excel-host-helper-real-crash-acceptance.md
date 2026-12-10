@@ -1,6 +1,6 @@
 # TASK-444 Excel Host/helper real crash acceptance
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / human-present real crash acceptance
 
 ---
@@ -265,3 +265,13 @@ Open/Close/Quit 有界失败：
   DoD；本 PR 先把任务卡推进到 **Review** 并记录实现/证据。
 - merge hash、post-merge CI 与最终 Done 状态留给独立 evidence backfill PR 完成，
   避免把尚未发生的合并结果写成已通过。
+
+### 13. Done evidence（2026-12-10）
+
+- evidence PR：[#1050](https://github.com/snofin18/ai-assistant/pull/1050)，checks
+  11/11 success。
+- merge：`b06da09dd68880cb60ce4a563e411528be252679`。
+- post-merge main CI：`48498006316` success。
+- PR #1050 已真实执行并记录 Host kill/restart、helper crash + orphan recovery、
+  Open/Close/Quit timeout、workbook digest 不变和最终 `EXCEL.EXE=0`。
+- production `tools.json`、ToolBus、rollback、assembly Excel 与 COM save 保持关闭。
