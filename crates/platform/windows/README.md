@@ -164,6 +164,12 @@
   fsync 与每 session 8 文件硬上限。该模块不接 production control loop、不启动
   Host/helper/Excel/COM，也不增加 ToolBus、`tools.json`、rollback 或 assembly surface；
   Host launch/recovery 与真实崩溃验收仍待后续卡。
+- **Excel save-helper `execute_scalar_save` payload 现在是 exact typed input**
+  （TASK-454 / ADR-0120）：私有 payload parser 只接受 exact
+  `operation/workbook_path/selector/scalar`，覆盖 scoped named range、A1 name/ordinal、
+  1-based Excel bounds、4096-cell、255-byte names、finite number 与非公式 text。payload
+  workbook path 在相位推进前与 `start_session` 逐字绑定；失败不发布 journal。named range
+  的实际 COM bounds、scalar 写入、shadow、Save、readback、digest 与 receipt 仍未实现。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
