@@ -1,12 +1,12 @@
 # ADR-0120: Excel helper scalar-save payload and receipt contract
 
-状态：**Draft**（2026-12-14，等待人类裁决）
+状态：**Draft**（2026-12-14，等待人类裁决；TASK-452 修订审查项）
 
 日期：2026-12-14
 Clarifies：ADR-0113、ADR-0114、ADR-0118
 Supersedes：无
 Superseded by：无
-相关：TASK-451；TASK-444；TASK-450
+相关：TASK-451；TASK-452；TASK-444；TASK-450
 落点：`docs/spec/excel-t22-production-save-workflow.md`（Accepted 前不修改）
 
 ## 背景
@@ -18,7 +18,8 @@ shadow、readback、save digest 与 rollback 边界，但当前 control payload 
 
 1. Host 猜测字段名，导致 production 与 private runner 语义不一致。
 2. helper 把“写入准备完成”误报成“保存成功”。
-3. receipt 缺少 pre/post fingerprint、文件 digest 或 shadow digest，无法作为 rollback 门。
+3. receipt 缺少 workbook metadata、range readback、文件 digest 或 shadow digest 的
+   分层证据，无法作为 rollback 门。
 
 本 ADR 只冻结候选 payload/receipt 形状；Accepted 前不改变 production behavior。
 
@@ -51,7 +52,19 @@ shadow、readback、save digest 与 rollback 边界，但当前 control payload 
 Allowed selector variants：
 
 ```json
-{ "kind": "named_range", "name": "SalesData" }
+{
+  "kind": "named_range",
+  "name": "SalesData",
+  "scope": { "kind": "workbook" }
+}
+```
+
+```json
+{
+  "kind": "named_range",
+  "name": "SalesData",
+  "scope": { "kind": "worksheet", "value": "Sheet1" }
+}
 ```
 
 ```json
@@ -65,11 +78,14 @@ Allowed selector variants：
 }
 ```
 
-- `named_range.name` 为 1..=255 bytes，必须由 workbook metadata 或 COM resolution 验证。
+- `named_range.name` 为 1..=255 bytes；`scope` 必填且只能是 workbook 或 worksheet。
+- worksheet scope 的 `value` 必须是非空 1..=255 bytes 的精确 sheet name。
 - `worksheet.kind=name|ordinal`；name 为 1..=255 bytes，ordinal 从 1 开始。
 - A1 使用 one-based inclusive bounds，遵循 `MAX_EXCEL_ROW` / `MAX_EXCEL_COLUMN`。
-- range 最多 4096 cells；所有 arithmetic 使用 checked arithmetic。
-- 未知字段、重复字段、空范围、倒置范围、错误 kind 与 NUL/相对路径均 fail-closed。
+- A1 的声明范围最多 4096 cells；named range 的实际解析结果也必须复验最多 4096 cells，
+  不能只信任声明或名称长度。
+- 未知字段、重复字段、空范围、倒置范围、错误 kind、歧义 named-range scope、NUL 或相对
+  路径均 fail-closed。
 
 Allowed scalar variants：
 
@@ -80,7 +96,8 @@ Allowed scalar variants：
 { "kind": "text", "value": "bounded text" }
 ```
 
-- number 必须 finite；text 最多 256 KiB，不得包含 NUL，不得以公式触发前缀伪装公式。
+- number 必须 finite；text 必须非空、最多 256 KiB，不得包含 NUL，不得以公式触发前缀
+  伪装公式。
 - payload 总长最多 256 KiB；不允许 array/object cells、formula、comment、macro、chart 或
   任意 `raw_dispatch`。
 
@@ -91,20 +108,25 @@ helper 收到合法请求后固定执行：
 ```text
 validate exact payload and bound session
   -> verify helper identity and owned Excel identity
-  -> capture pre fingerprint and pre-save file SHA-256
+  -> resolve selector through a scoped name or explicit worksheet
+  -> verify actual range bounds and cell_count <= 4096
+  -> capture workbook metadata fingerprint and pre-save file SHA-256
   -> create bounded file shadow under the helper's explicit root
-  -> resolve selector and write one scalar through the closed COM port
+  -> write one scalar through the closed COM port
   -> recalculate
   -> read back Value2 and Formula
+  -> compare the requested scalar with normalized Value2 readback
   -> save
-  -> read back post fingerprint, post-save file SHA-256 and shadow SHA-256
+  -> read stable post-save file SHA-256 and post workbook fingerprint
+  -> verify shadow SHA-256 equals pre-save file SHA-256
   -> publish saved journal
   -> return correlated accepted response with save_receipt
 ```
 
-如果 pre-shadow、write、recalculate、readback、save、journal 或 response 任一步失败，
-不得返回 `accepted`；必须保留 journal、shadow、原文件 digest 与已经产生的 incident
-证据，并按 Accepted spec 的 cleanup/rollback 分类返回 typed failure。
+如果 selector resolution、实际 range bound、pre-shadow、write、recalculate、readback
+comparison、save、post digest、journal 或 response 任一步失败，不得返回 `accepted`；必须
+保留 journal、shadow、原文件 digest 与已经产生的 incident 证据，并按 Accepted spec 的
+cleanup/rollback 分类返回 typed failure。
 
 ### D3: save receipt
 
@@ -118,44 +140,71 @@ validate exact payload and bound session
   "save_receipt": {
     "receipt_id": "request-id",
     "workbook_path": "C:\\work\\book.xlsx",
-    "range_address": "Sheet1!A1",
-    "rows": 1,
-    "columns": 1,
-    "cell_count": 1,
+    "resolved_range": {
+      "kind": "a1",
+      "worksheet": { "kind": "name", "value": "Sheet1" },
+      "a1_address": "$A$1",
+      "rows": 1,
+      "columns": 1,
+      "cell_count": 1
+    },
     "scalar_kind": "text",
-    "pre_fingerprint": "<64 lowercase hex>",
-    "post_fingerprint": "<64 lowercase hex>",
-    "pre_file_sha256": "<64 lowercase hex>",
-    "post_file_sha256": "<64 lowercase hex>",
-    "shadow_sha256": "<64 lowercase hex>",
-    "value2_sha256": "<64 lowercase hex>",
-    "formula_sha256": "<64 lowercase hex>",
+    "scalar_readback_verified": true,
+    "workbook_fingerprint_before": "sha256:<64 lowercase hex>",
+    "workbook_fingerprint_after": "sha256:<64 lowercase hex>",
+    "pre_file_sha256": "sha256:<64 lowercase hex>",
+    "post_file_sha256": "sha256:<64 lowercase hex>",
+    "shadow_id": "bounded-stable-shadow-id",
+    "shadow_file_sha256": "sha256:<64 lowercase hex>",
+    "value2_sha256": "sha256:<64 lowercase hex>",
+    "formula_sha256": "sha256:<64 lowercase hex>",
     "saved_at_utc": 1796890000
   }
 }
 ```
 
 - `receipt_id` 必须等于 envelope `request_id`；不得生成无法关联的新 id。
-- `range_address` 是 helper 解析后的 canonical address；`rows/columns/cell_count` 必须与
-  bounded selector 一致。
-- pre/post fingerprint 是基于选定 workbook/range readback 的 deterministic SHA-256；
-  file/shadow digest 必须来自真实字节；不得把候选字符串当成 digest。
-- `value2_sha256` / `formula_sha256` 对 readback 的 canonical cell sequence 计算；不把
-  未受限单元格全文塞进模型回包。
-- `phase=saved` 只能在 Save、readback 和 post digest 全部成功后出现。
+- `resolved_range` 是结构化结果，不使用带引号/相对引用的自由文本地址：
+  - A1 的 `a1_address` 固定为大写绝对形式 `$A$1` / `$A$1:$B$2`，不带 sheet；
+  - named range 的 `resolved_range` 必须保留输入 `name` 与 `scope`，并记录解析后的
+    实际 `a1_address`、rows、columns、cell_count；
+  - rows/columns/cell_count 必须与 COM 解析后的实际 range 一致，且 <=4096 cells。
+- `workbook_fingerprint_before/after` 必须使用 existing `Fingerprint` 的
+  `sha256:<64hex>` 形态，并来自 `fingerprint_workbook` 的 metadata canonical material；
+  它们不是文件内容摘要。
+- `pre_file_sha256`、`post_file_sha256`、`shadow_file_sha256` 必须来自真实文件字节；
+  `shadow_file_sha256` 必须等于 `pre_file_sha256`，否则不得进入 `saved`。
+- `shadow_id` 是 helper 在显式 shadow root 下生成的稳定定位符，必须与 journal 同源；
+  Host 只消费 id/receipt，不提供或猜测 shadow path。
+- `value2_sha256` / `formula_sha256` 对 canonical row-major readback 计算，并使用
+  `sha256:<64hex>` 形态；不把未受限单元格全文塞进模型回包。
+- `scalar_readback_verified=true` 的判据固定为：
+  - blank：Value2 为 blank/empty，Formula 为空；
+  - boolean：Value2 与请求 boolean 精确相等；
+  - number：Value2 与请求 finite f64 精确相等；
+  - text：Value2 与请求非空文本精确相等，且未被解释为 formula。
+- `phase=saved` 只能在 Save、scalar readback、stable post-save digest、shadow equality 和
+  post fingerprint 全部成功后出现。
+- post-save 文件 digest 必须在 helper 控制的有界共享读取窗口内连续两次读取一致；最多
+  3 秒，超时或稳定值不一致返回 `TargetUnresponsive`，不得猜测成功。
+- Formula 的 locale/等价表达式不参与 scalar 正确性判断；它只作为稳定 readback evidence
+  写入 digest。
 - response 与 journal 的 receipt 必须同源；不得先返回成功再补 journal。
 
 ### D4: failure projection
 
-使用 existing typed errors，不新增 ErrorCode：
+使用 existing typed errors，不新增 ErrorCode，并按以下优先级投影：
 
-- malformed/unknown/over-bound payload：`ToolInvalidArgs`；
-- helper/Excel identity 漂移或 receipt/fingerprint mismatch：`VerifyFailed`；
-- target workbook/range/name 不存在：`TargetNotFound`；
-- bounded timeout/helper live/hang：`TargetUnresponsive`；
-- OS sharing/lock transient：`Transient`；
-- permission：`PlatformPermission`；
-- partial cleanup 或不可分类失败：`Fatal`。
+1. malformed/unknown/duplicate/over-bound payload：`ToolInvalidArgs`。
+2. target workbook/worksheet/range/name 不存在：`TargetNotFound`。
+3. owned Excel identity 在已验证 session 后漂移：`TargetNotFound`（沿用现有
+   `verify_ownership` 语义）；receipt/readback/fingerprint 在同一 session 内不一致：
+   `VerifyFailed`。
+4. Protected View、模态/文件冲突对话框、更新链接、宏警告、只读提示：`UserInteraction`。
+5. bounded timeout/helper live/hang：`TargetUnresponsive`。
+6. OS sharing/lock transient 且 bounded retry 内可恢复：`Transient`。
+7. permission：`PlatformPermission`。
+8. partial cleanup 或不可分类失败：`Fatal`。
 
 失败不得删除 shadow/journal；只有 rollback 成功且 target/post fingerprint 重新验证通过，
 才允许 cleanup 并进入 terminal。
@@ -164,7 +213,7 @@ validate exact payload and bound session
 
 | 方案 | 结论 | 理由 |
 |---|---|---|
-| A: closed exact JSON + receipt | 推荐 | 与 existing selector/scalar 语义一致，可做 exact parser 和 negative tests |
+| A: closed exact JSON + layered receipt | 推荐 | 与 existing selector/scalar 语义一致，可做 exact parser 和 negative tests |
 | B: 传递私有 Rust enum 的 opaque JSON | 拒绝 | 会把实现细节暴露成不稳定协议，且无法独立验证 |
 | C: 传 cell array/full workbook JSON | 拒绝 | 放大 payload、绕过 4096-cell 边界，易把模型内容写入 COM |
 | D: Host 生成 COM member / raw dispatch | 拒绝 | 违反 ADR-0113 helper ownership 和 closed payload 边界 |
@@ -181,10 +230,13 @@ validate exact payload and bound session
 
 ADR Accepted 后实现卡必须先完成：
 
-- exact payload 正负矩阵：未知/重复字段、A1、named range、worksheet name/ordinal；
-- scalar 正负矩阵：blank/boolean/finite number/text、NUL、formula-like、256 KiB；
+- exact payload 正负矩阵：未知/重复字段、A1、scoped named range、worksheet name/ordinal；
+- scalar 正负矩阵：blank/boolean/finite number/non-empty text、NUL、formula-like、256 KiB；
 - range 4096/4097 cells 与 payload 262144/262145 bytes；
+- scoped named range 的 workbook/worksheet 同名负测和解析后 bounds 复验；
+- scalar readback 正向与错误值/旧值/错误区/空 text 负向；
 - shadow、pre/post digest、readback、save 失败均保留证据且不返回 success；
+- post-save digest 稳定化、protected-view/modal `UserInteraction` 与错误映射；
 - helper crash / Host kill 的 recovery 只处理完整 identity-matched Excel；
 - 真实临时 `.xlsx` 单次和 10/10 重复 save/restore，最终 `EXCEL.EXE=0`。
 
@@ -192,4 +244,4 @@ ADR Accepted 后实现卡必须先完成：
 
 - Accepted spec 不改；
 - parser/helper/COM/production `tools.json`/ToolBus/rollback/assembly 不改；
-- TASK-451 仅停留在 Review/Draft。
+- TASK-451/TASK-452 只停留在 docs evidence 状态。
