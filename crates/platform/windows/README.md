@@ -170,6 +170,12 @@
   1-based Excel bounds、4096-cell、255-byte names、finite number 与非公式 text。payload
   workbook path 在相位推进前与 `start_session` 逐字绑定；失败不发布 journal。named range
   的实际 COM bounds、scalar 写入、shadow、Save、readback、digest 与 receipt 仍未实现。
+- **Excel save-helper scalar save 现在有显式执行门**（TASK-455）：`ControlSession` 只有在
+  private `ScalarSaveExecutor` 返回成功后才会从 `writing` 进入 `saved`。当前实际 helper
+  注入 `UnavailableScalarSaveExecutor`，因此合法 `execute_scalar_save` 明确返回
+  `CapabilityMissing`，保持原 phase、journal 与 request-id 窗口；不会再出现未执行 Save
+  却返回 accepted/saved 的伪成功。真实 executor、COM save、readback、digest、shadow 与
+  receipt 仍归后续卡。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

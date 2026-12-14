@@ -46,7 +46,7 @@ mod payload;
 use journal::PhaseJournalStore;
 #[cfg(test)]
 use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, journal_io_error};
-use payload::{ControlPayload, parse_control_payload};
+use payload::{ControlPayload, ExecuteScalarSavePayload, parse_control_payload};
 pub use payload::{ExcelIdentity, encode_excel_identity};
 
 /// Narrow port through which the helper opens its own writable workbook.
@@ -68,6 +68,38 @@ pub trait WritableWorkbookOpen {
     /// cleanup fails so the server can return its dedicated cleanup exit code.
     fn take_cleanup_incident(&mut self) -> bool {
         false
+    }
+}
+
+/// Closed execution gate for one helper-owned scalar save.
+///
+/// Implementations must return `Ok` only after the complete ADR-0120 save and
+/// evidence sequence succeeds. The current helper has no production executor;
+/// therefore its implementation returns `CapabilityMissing` without touching
+/// Excel. Returning `Ok` before Save, readback, stable file digest, shadow
+/// equality, and post fingerprint ultimately succeed is a contract violation.
+pub trait ScalarSaveExecutor {
+    /// Executes and verifies one already parsed scalar-save request.
+    fn execute_scalar_save(
+        &mut self,
+        request: &ExecuteScalarSavePayload<'_>,
+        excel_identity: &ExcelIdentity,
+    ) -> PlatformResult<()>;
+}
+
+/// Fail-closed executor used until the real isolated COM save pipeline is wired.
+pub struct UnavailableScalarSaveExecutor;
+
+impl ScalarSaveExecutor for UnavailableScalarSaveExecutor {
+    fn execute_scalar_save(
+        &mut self,
+        _request: &ExecuteScalarSavePayload<'_>,
+        _excel_identity: &ExcelIdentity,
+    ) -> PlatformResult<()> {
+        Err(PlatformError::new(
+            ErrorCode::CapabilityMissing,
+            "Excel scalar-save executor is not available",
+        ))
     }
 }
 
@@ -379,6 +411,7 @@ pub struct ControlSession {
     bound_session: Option<BoundSession>,
     excel_identity: Option<ExcelIdentity>,
     writable_open: Box<dyn WritableWorkbookOpen>,
+    scalar_save: Box<dyn ScalarSaveExecutor>,
     open_writable_attempted: bool,
     control_closed: bool,
     cleanup_incident: bool,
@@ -391,6 +424,7 @@ impl ControlSession {
         trusted_helper_identity: HelperIdentity,
         journal: PhaseJournalStore,
         writable_open: Box<dyn WritableWorkbookOpen>,
+        scalar_save: Box<dyn ScalarSaveExecutor>,
     ) -> PlatformResult<Self> {
         trusted_helper_identity.validate()?;
         Ok(Self {
@@ -399,6 +433,7 @@ impl ControlSession {
             bound_session: None,
             excel_identity: None,
             writable_open,
+            scalar_save,
             open_writable_attempted: false,
             control_closed: false,
             cleanup_incident: false,
@@ -430,6 +465,7 @@ impl ControlSession {
             identity,
             PhaseJournalStore::new(journal_root)?,
             writable_open,
+            Box::new(UnavailableScalarSaveExecutor),
         )
     }
 
@@ -573,6 +609,26 @@ impl ControlSession {
         Ok(Some((workbook_path, excel_identity)))
     }
 
+    fn execute_scalar_save_for_request(
+        &mut self,
+        message_kind: MessageKind,
+        payload: &ControlPayload<'_>,
+    ) -> PlatformResult<()> {
+        if message_kind != MessageKind::ExecuteScalarSave {
+            return Ok(());
+        }
+        let ControlPayload::ExecuteScalarSave(request) = payload else {
+            return Err(control_invalid(
+                "Excel save helper execute_scalar_save payload is missing",
+            ));
+        };
+        let excel_identity = self.excel_identity.as_ref().ok_or_else(|| {
+            control_invalid("Excel save helper execute_scalar_save has no Excel identity")
+        })?;
+        self.scalar_save
+            .execute_scalar_save(request, excel_identity)
+    }
+
     pub(super) fn accept(
         &mut self,
         envelope: &ControlEnvelope,
@@ -599,6 +655,7 @@ impl ControlSession {
             return Ok(self.phase);
         }
         let next_phase = transition(self.phase, envelope.message_kind)?;
+        self.execute_scalar_save_for_request(envelope.message_kind, &payload)?;
         let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
         let opened_writable = self.open_writable_for_request(envelope.message_kind, &payload)?;
         let (workbook_path, excel_identity) =
