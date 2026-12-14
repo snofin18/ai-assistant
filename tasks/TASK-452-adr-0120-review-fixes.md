@@ -1,6 +1,6 @@
 # TASK-452 ADR-0120 review fixes
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Draft ADR correction
 
 ---
@@ -134,7 +134,7 @@ git diff --check
 - [x] saved receipt 已绑定 scalar readback 与 shadow 恢复证据。
 - [x] resolved range、空 text、Formula 与稳定化规则已定义。
 - [x] ADR registry 与状态文档已通过门禁核验。
-- [ ] PR/CI/merge/main CI 待执行。
+- [x] PR/CI/merge/main CI 已回填。
 
 ### 6. 偏差
 
@@ -143,3 +143,12 @@ git diff --check
 ### 7. 新增长期记忆
 
 - 无；Draft 修正不构成 Accepted 长期事实。
+
+### 8. Done 证据
+
+- implementation PR：[#1077](https://github.com/snofin18/ai-assistant/pull/1077)，checks
+  11/11 success。
+- merge：`ecffd7aa6560710ee71e56230ff8f03071e9f305`。
+- post-merge main CI：`49202244697` success。
+- ADR-0120 仍为 **Draft**；本卡完成的是独立审查修正，不代表 ADR 已接受或 helper/COM
+  已实现。
