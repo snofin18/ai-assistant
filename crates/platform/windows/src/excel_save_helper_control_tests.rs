@@ -167,6 +167,38 @@ impl WritableWorkbookOpen for FakeWritableOpen {
     }
 }
 
+#[derive(Default)]
+struct FakeScalarSaveState {
+    requests: Vec<(String, u32)>,
+}
+
+struct FakeScalarSaveExecutor {
+    state: Arc<Mutex<FakeScalarSaveState>>,
+}
+
+impl FakeScalarSaveExecutor {
+    fn success() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(FakeScalarSaveState::default())),
+        }
+    }
+}
+
+impl ScalarSaveExecutor for FakeScalarSaveExecutor {
+    fn execute_scalar_save(
+        &mut self,
+        request: &ExecuteScalarSavePayload<'_>,
+        excel_identity: &ExcelIdentity,
+    ) -> PlatformResult<()> {
+        self.state
+            .lock()
+            .map_err(|_| control_invalid("fake scalar-save state is poisoned"))?
+            .requests
+            .push((request.workbook_path.to_owned(), excel_identity.process_id));
+        Ok(())
+    }
+}
+
 fn journal_binding<'a>(
     envelope: &'a ControlEnvelope,
     workbook_path: &'a str,
@@ -201,6 +233,7 @@ fn session_with_opener(
             cleanup_fails: false,
             cleanup_incident: false,
         }),
+        Box::new(FakeScalarSaveExecutor::success()),
     )
     .map(|session| (session, state))
 }
@@ -714,6 +747,7 @@ fn test_writing_journal_and_cleanup_failures_mark_cleanup_incident() -> Platform
             cleanup_fails: true,
             cleanup_incident: false,
         }),
+        Box::new(FakeScalarSaveExecutor::success()),
     )?;
     assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     fs::remove_dir_all(&root.path)
@@ -760,6 +794,7 @@ fn test_opener_internal_cleanup_failure_marks_cleanup_incident() -> PlatformResu
         Box::new(InternalCleanupFailure {
             cleanup_incident: false,
         }),
+        Box::new(FakeScalarSaveExecutor::success()),
     )?;
     assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     assert!(
@@ -842,3 +877,6 @@ fn test_phase_journal_limit_is_hard_and_fail_closed() -> PlatformResult<()> {
     );
     Ok(())
 }
+
+#[path = "excel_save_helper_control_execution_gate_tests.rs"]
+mod execution_gate_tests;
