@@ -507,6 +507,21 @@ impl ControlSession {
         }
     }
 
+    fn validate_payload_binding(&self, payload: &ControlPayload<'_>) -> PlatformResult<()> {
+        let ControlPayload::ExecuteScalarSave(save) = payload else {
+            return Ok(());
+        };
+        let bound = self.bound_session.as_ref().ok_or_else(|| {
+            control_invalid("Excel save helper request arrived before start_session")
+        })?;
+        if bound.workbook_path != save.workbook_path {
+            return Err(control_invalid(
+                "Excel save helper execute_scalar_save workbook path drifted from start_session",
+            ));
+        }
+        Ok(())
+    }
+
     fn open_writable_path<'path>(
         &self,
         payload: &ControlPayload<'path>,
@@ -572,6 +587,7 @@ impl ControlSession {
         self.validate_request_sequence(envelope)?;
 
         let payload = parse_control_payload(envelope)?;
+        self.validate_payload_binding(&payload)?;
         let is_control_only_shutdown = envelope.message_kind == MessageKind::Shutdown
             && self.phase == Phase::Open
             && self.excel_identity.is_none()

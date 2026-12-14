@@ -89,6 +89,34 @@ fn open_envelope(request_id: &str) -> ControlEnvelope {
     }
 }
 
+fn execute_scalar_save_envelope(request_id: &str) -> ControlEnvelope {
+    ControlEnvelope {
+        payload: object([
+            ("operation", string("execute_scalar_save")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+            (
+                "selector",
+                object([
+                    ("kind", string("a1")),
+                    (
+                        "worksheet",
+                        object([("kind", string("name")), ("value", string("Sheet1"))]),
+                    ),
+                    ("start_row", unsigned(1)),
+                    ("start_column", unsigned(1)),
+                    ("end_row", unsigned(1)),
+                    ("end_column", unsigned(1)),
+                ]),
+            ),
+            (
+                "scalar",
+                object([("kind", string("text")), ("value", string("TASK-454"))]),
+            ),
+        ]),
+        ..envelope(MessageKind::ExecuteScalarSave, request_id)
+    }
+}
+
 #[derive(Default)]
 struct FakeOpenState {
     opened_paths: Vec<PathBuf>,
@@ -479,13 +507,43 @@ fn test_payload_path_is_bound_and_host_identity_is_rejected() -> PlatformResult<
 }
 
 #[test]
+fn test_execute_scalar_save_binds_workbook_before_advancing_phase() -> PlatformResult<()> {
+    let root = TestRoot::new()?;
+    let mut session = session(&root.path)?;
+    assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
+    assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
+    let before = phase_names(&root.path)?;
+
+    let mut drifted = execute_scalar_save_envelope("save-drift");
+    let JsonValue::Object(fields) = &mut drifted.payload else {
+        return Err(control_invalid(
+            "execute_scalar_save fixture is not an object",
+        ));
+    };
+    fields.insert("workbook_path".to_owned(), string(r"C:\work\other.xlsx"));
+    let error = session
+        .accept(&drifted, 100)
+        .err()
+        .ok_or_else(|| control_invalid("drifted execute_scalar_save path was accepted"))?;
+    assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+    assert_eq!(session.phase, Phase::Writing);
+    assert_eq!(phase_names(&root.path)?, before);
+
+    assert_eq!(
+        session.accept(&execute_scalar_save_envelope("save-valid"), 100)?,
+        Phase::Saved
+    );
+    Ok(())
+}
+
+#[test]
 fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let mut session = session(&root.path)?;
     assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
     assert_eq!(
-        session.accept(&envelope(MessageKind::ExecuteScalarSave, "save"), 100)?,
+        session.accept(&execute_scalar_save_envelope("save"), 100)?,
         Phase::Saved
     );
     assert_eq!(
