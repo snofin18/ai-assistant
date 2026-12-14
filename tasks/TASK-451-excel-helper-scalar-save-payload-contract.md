@@ -1,6 +1,6 @@
 # TASK-451 Excel helper scalar-save payload contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / governance ADR draft
 
 ---
@@ -117,7 +117,7 @@ production surface 改动。
 - [x] selector、scalar、cell/payload 边界与错误投影已定义。
 - [x] ADR registry 下一可用编号已核验为 0121。
 - [x] 全部文档门禁通过。
-- [ ] PR/CI/merge/main CI 待执行。
+- [x] PR/CI/merge/main CI 证据已回填。
 
 ### 5. 偏差
 
@@ -137,3 +137,12 @@ production surface 改动。
 - receipt 是否足以证明“保存成功”，同时不给模型返回未受限的单元格内容。
 - A1 与 named-range selector 是否应与现有 private runner 类型一一映射。
 - shadow/journal 是否应共享 helper 的显式 root，而不是接受 Host 路径。
+
+### 9. Done 证据
+
+- implementation PR：[#1075](https://github.com/snofin18/ai-assistant/pull/1075)，checks
+  11/11 success，run `49187025531`。
+- merge：`4f5194feabae83aa1300440f355db20a9274327f`。
+- post-merge main CI：`49188555279` success。
+- ADR-0120 保持 **Draft**；本卡完成的是契约提案与文档证据，不代表 ADR 已接受或
+  production helper/COM 已实现。
