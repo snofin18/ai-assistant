@@ -1,6 +1,6 @@
 # TASK-453 ADR-0120 acceptance and workflow spec alignment
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / ADR acceptance
 
 ---
@@ -115,6 +115,9 @@ git diff --check
   唯一 warning 是既有的 `docs/memory/apps/paint.md` 超过归档阈值。
 - `cargo run -q -p xtask -- check-ledger` → `0 error(s), 0 warning(s)`，PASSED。
 - `git diff --check` → 无输出，PASSED。
+- PR #1079 checks 11/11 success；merge
+  `a382f5e1ce2074a6b2d7a012ddb766b3ede661e6`；post-merge main CI `49219381094`
+  success。
 
 ### 4. DoD 核对
 
@@ -123,7 +126,7 @@ git diff --check
 - [x] workflow spec exact schema、receipt 与 failure projection 已同步。
 - [x] decisions/MEMORY 与 Stage 2/PLAN/README/LEDGER 已同步。
 - [x] 全部文档门禁已通过，且无新增 error。
-- [ ] PR/CI/merge/main CI 待执行。
+- [x] PR #1079 checks 11/11、merge 与 post-merge main CI `49219381094` 均完成。
 
 ### 5. 偏差
 
