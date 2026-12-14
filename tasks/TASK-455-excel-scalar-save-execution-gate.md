@@ -1,6 +1,6 @@
 # TASK-455 Excel save-helper scalar-save execution gate
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper execution gate
 
 ---
@@ -122,6 +122,9 @@ production surface 零变化。
 - `cargo run -q -p xtask -- docscan` → `0 error(s), 183 warning(s)`，PASSED。
 - `cargo run -q -p xtask -- check-ledger` → `0 error(s), 0 warning(s)`，PASSED。
 - `git diff --check` → 无输出，PASSED。
+- PR #1083 checks 11/11 success；merge
+  `43222584a6fc4036fa0457d2c46dd3f59270117e`；post-merge main CI `49236333370`
+  success。
 
 ### 4. DoD 核对
 
@@ -130,7 +133,7 @@ production surface 零变化。
 - [x] executor error 不发布 `saved` journal、不消耗 request-id。
 - [x] fake success 只在 executor 成功后推进。
 - [x] 专项、lib/bin、clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 待执行。
+- [x] PR #1083 checks 11/11、merge 与 post-merge main CI `49236333370` 均完成。
 
 ### 5. 偏差
 
