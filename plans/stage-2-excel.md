@@ -221,7 +221,7 @@
 | 7m serde_derive yanked remediation | **TASK-449 ✅** | Dependency governance | `tasks/TASK-449-serde-derive-yanked-remediation.md` | Done：`serde` / `serde_core` / `serde_derive` 1.0.229 → 1.0.230；PR #1010 checks 11/11，merge `3eab1de` / main CI `48209368878` success；不修改版本范围、产品代码、断言或安全策略 |
 | 7l automation model inheritance | **TASK-448 ✅** | Automation governance | `tasks/TASK-448-automation-model-inheritance.md` | Done：ADR-0119 Accepted；创建 automation 前读取当前人类 thread 的 `model` 原值，显式传入并建后逐字核对；禁止默认/配置/历史/猜测，失败即 fail-closed；PR #1009 checks 11/11，merge `271f37b` / main CI `48217939661` success |
 | 7n helper-owned writable open | **TASK-450 ✅** | Windows platform / Excel helper | `tasks/TASK-450-excel-helper-owned-writable-open.md` | Review：request 只带 workbook path；helper 先校验路径，再以跨进程 mutex + kill-on-close job 保护 runner，创建 Excel、捕获完整 identity、先写 `writing` journal 再返回同值响应；fake opener 覆盖失败清理，真实 crash acceptance 仍归 TASK-444 |
-| 7o scalar-save payload contract | **TASK-451 Review** | Excel T2.2 / governance ADR draft | `tasks/TASK-451-excel-helper-scalar-save-payload-contract.md` | Review：Draft ADR-0120 冻结 `execute_scalar_save` 的 exact A1/named-range selector、scalar、4096-cell/256 KiB 边界与 save receipt；不改 spec/helper/COM/ToolBus/tools.json/rollback/assembly；等待人类审阅 |
+| 7o scalar-save payload contract | **TASK-451 ✅** | Excel T2.2 / governance ADR draft | `tasks/TASK-451-excel-helper-scalar-save-payload-contract.md` | Done：Draft ADR-0120 冻结 `execute_scalar_save` 的 exact A1/named-range selector、scalar、4096-cell/256 KiB 边界与 save receipt；PR #1075 checks 11/11，merge `4f5194f` / main CI `49188555279` success；等待人类接受 ADR 后再进入实现 |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 
