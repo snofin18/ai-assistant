@@ -1,6 +1,6 @@
 # spec: Excel T2.2 production save helper workflow
 
-> 状态：**Accepted**（2026-11-30，TASK-421；2026-12-08 人类批准 ADR-0118 对 `open_writable` helper-owned identity 的澄清；依赖 ADR-0113 / ADR-0118 Accepted）
+> 状态：**Accepted**（2026-11-30，TASK-421；2026-12-08 人类批准 ADR-0118 对 `open_writable` helper-owned identity 的澄清；依赖 ADR-0113 / ADR-0118 / ADR-0120 Accepted）
 > 定位：production save helper process 的已接受实现契约，不代表 helper 已实现。
 > 禁止在实现卡、真实崩溃验收和 production gate 完成前填写 production `tools.json`、ToolBus 或 assembly。
 
@@ -213,6 +213,101 @@ helper 必须：
 6. 调用 Save；
 7. 返回 post-save digest、post-fingerprint 和结构化 receipt；
 8. 在失败路径保留 shadow/journal 证据。
+
+### 6.1 ADR-0120 exact `execute_scalar_save` payload
+
+本节以 ADR-0120 为 exact schema SSOT。请求 payload 只允许：
+
+- `operation` = `execute_scalar_save`；
+- `workbook_path`，必须与 `start_session` / `open_writable` 的 canonical local
+  absolute `.xlsx` 路径逐字一致；
+- `selector`，且只能为以下两种 one-of：
+  - `kind=named_range`，字段为 `name` 与必填 `scope`；`scope.kind=workbook`，或
+    `scope.kind=worksheet` 且 `scope.value` 为精确 worksheet name；
+  - `kind=a1`，字段为 `worksheet`、`start_row`、`start_column`、`end_row`、
+    `end_column`；`worksheet.kind=name|ordinal`，ordinal 从 1 开始。
+- `scalar`，且只能为 `blank`、`boolean`、finite `number` 或 non-empty bounded
+  `text`；text 不得含 NUL、不得伪装公式、最大 256 KiB。
+
+selector 的声明范围与实际 COM 解析结果都必须满足 1..=4096 cells。named range 解析后
+必须把实际 rows/columns/cell_count 写入 receipt；声明名与 scope 不能唯一解析时
+fail-closed。payload 总长最大 256 KiB，禁止 array/object cells、formula、comment、macro、
+chart、COM member、raw dispatch、Host-supplied Excel identity 或 shadow path。
+
+### 6.2 execution order and layered evidence
+
+helper 必须按以下顺序执行：
+
+```text
+validate exact payload and bound session
+  -> verify helper and owned Excel identity
+  -> resolve scoped selector and actual bounds
+  -> capture workbook metadata fingerprint and pre-file SHA-256
+  -> create bounded file shadow under the helper's explicit root
+  -> write scalar through closed COM port
+  -> recalculate
+  -> read back Value2 and Formula
+  -> verify requested scalar against normalized Value2
+  -> save
+  -> read stable post-file SHA-256 and workbook metadata fingerprint
+  -> verify shadow SHA-256 equals pre-file SHA-256
+  -> publish saved journal and correlated receipt
+```
+
+三层证据不得混写：
+
+- `workbook_fingerprint_before/after`：existing `Fingerprint` 的
+  `sha256:<64 lowercase hex>`，来自 `fingerprint_workbook` metadata canonical material；
+- `value2_sha256` / `formula_sha256`：range row-major canonical readback digest；
+- `pre_file_sha256` / `post_file_sha256` / `shadow_file_sha256`：真实文件字节 digest。
+
+`shadow_file_sha256` 必须等于 `pre_file_sha256`。`shadow_id` 必须与 journal 同源，Host
+不得提供 shadow path。post-save 文件 digest 在 3 秒内连续两次读取一致才算稳定；超时或
+漂移返回 `TargetUnresponsive`。
+
+`scalar_readback_verified=true` 的判据：
+
+- blank：Value2 为 blank/empty，Formula 为空；
+- boolean：Value2 与请求 boolean 精确相等；
+- number：Value2 与请求 finite f64 精确相等；
+- text：Value2 与请求 non-empty text 精确相等且未解释为 formula。
+
+Formula 的 locale/等价表达式不参与 scalar 正确性门；它只作为稳定 readback digest 证据。
+只有 Save、scalar readback、稳定 post-save digest、shadow equality 和 post fingerprint
+全部成功后，helper 才能发布 `saved` journal 或返回 `phase=saved`。
+
+### 6.3 successful receipt
+
+成功 response 的 `save_receipt` 至少包含：
+
+- `receipt_id`（必须等于 envelope `request_id`）；
+- `workbook_path`；
+- structured `resolved_range`：A1 的 `a1_address` 固定为大写绝对 `$A$1` /
+  `$A$1:$B$2`（不带 sheet）；named range 保留 `name`/`scope` 并记录实际 bounds；
+- 实际 `rows`、`columns`、`cell_count`；
+- `scalar_kind` 与 `scalar_readback_verified=true`；
+- `workbook_fingerprint_before/after`；
+- `pre_file_sha256`、`post_file_sha256`、`shadow_id`、`shadow_file_sha256`；
+- `value2_sha256`、`formula_sha256`、`saved_at_utc`。
+
+response 与 journal 的 receipt 必须同源；不得先返回 success 再补 journal。
+
+### 6.4 failure projection
+
+使用 existing ErrorCode，优先级如下：
+
+1. malformed/unknown/duplicate/over-bound payload → `ToolInvalidArgs`；
+2. target workbook/worksheet/range/name 不存在 → `TargetNotFound`；
+3. 已绑定 session 的 owned Excel identity 漂移 → `TargetNotFound`；同 session 内
+   receipt/readback/fingerprint 不一致 → `VerifyFailed`；
+4. Protected View、模态/文件冲突对话框、更新链接、宏警告、只读提示 → `UserInteraction`；
+5. bounded timeout/helper live/hang → `TargetUnresponsive`；
+6. bounded retry 内可恢复的 sharing/lock 冲突 → `Transient`；
+7. permission → `PlatformPermission`；
+8. partial cleanup 或不可分类失败 → `Fatal`。
+
+失败不得删除 shadow/journal；只有 rollback 成功且 target/post fingerprint 重新验证通过，
+才允许 cleanup 并进入 terminal。
 
 ## 7. Rollback
 

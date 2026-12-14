@@ -1,13 +1,13 @@
 # ADR-0120: Excel helper scalar-save payload and receipt contract
 
-状态：**Draft**（2026-12-14，等待人类裁决；TASK-452 修订审查项）
+状态：**Accepted**（2026-12-14 人类明确批准；TASK-453 正式化）
 
 日期：2026-12-14
 Clarifies：ADR-0113、ADR-0114、ADR-0118
 Supersedes：无
 Superseded by：无
-相关：TASK-451；TASK-452；TASK-444；TASK-450
-落点：`docs/spec/excel-t22-production-save-workflow.md`（Accepted 前不修改）
+相关：TASK-451；TASK-452；TASK-453；TASK-444；TASK-450
+落点：`docs/spec/excel-t22-production-save-workflow.md`
 
 ## 背景
 
@@ -21,7 +21,7 @@ shadow、readback、save digest 与 rollback 边界，但当前 control payload 
 3. receipt 缺少 workbook metadata、range readback、文件 digest 或 shadow digest 的
    分层证据，无法作为 rollback 门。
 
-本 ADR 只冻结候选 payload/receipt 形状；Accepted 前不改变 production behavior。
+本 ADR 已冻结 payload/receipt 形状；它不授权 production helper/COM/Tool surface 实现。
 
 ## 决策提案
 
@@ -240,8 +240,9 @@ ADR Accepted 后实现卡必须先完成：
 - helper crash / Host kill 的 recovery 只处理完整 identity-matched Excel；
 - 真实临时 `.xlsx` 单次和 10/10 重复 save/restore，最终 `EXCEL.EXE=0`。
 
-在 ADR 未接受前：
+ADR 接受后的实现边界：
 
-- Accepted spec 不改；
-- parser/helper/COM/production `tools.json`/ToolBus/rollback/assembly 不改；
-- TASK-451/TASK-452 只停留在 docs evidence 状态。
+- workflow spec 必须与本 ADR 的 exact shape 同步；
+- implementation 仍需独立卡完成 parser/helper/real COM/shadow/readback 与真实验收；
+- 在 implementation 与 production gate 完成前，production `tools.json`/ToolBus/rollback/
+  assembly 继续关闭。

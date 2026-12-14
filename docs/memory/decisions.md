@@ -384,3 +384,7 @@
 ## 2026-12-09 追加（ADR-0119，Accepted）
 
 - [2026-12-09][DECISION][src:ADR-0119 Accepted；TASK-448] **Automation model 必须继承建立它的当前人类 thread**：调用 `automation_update(mode="create")` 前必须读取当前会话/thread 元数据中的完整 `thread.model` 原值，并显式传给 `model`；禁止省略后取应用默认、禁止使用 `~/.codex/config.toml`、provider fallback、历史 automation 或文档示例。创建后必须从 `automation.toml` 或 `codex.db` 逐字核对持久化 model；读取失败、来源冲突或值不一致时 fail-closed，不保留错误 automation。同一批次所有槽位共用创建时快照；只改 prompt/schedule 的 update 保留原 model，delete + recreate 使用当前执行会话 model；既有 automation 不追溯改写。2026-12-08 五槽 `429` 与错误 model 值的因果关系尚未验证，本决策不宣称已解决该故障。
+
+## 2026-12-14 追加（ADR-0120，Accepted）
+
+- [2026-12-14][DECISION][src:ADR-0120 Accepted；TASK-453] **Excel helper scalar-save payload/receipt 契约正式生效**：`execute_scalar_save` 只接受 exact `operation`、与 session 一致的 canonical local `.xlsx`、scoped A1/named-range selector 和 blank/boolean/finite-number/non-empty-bounded-text scalar；声明与实际 COM 解析范围都必须 ≤4096 cells，payload ≤256 KiB。helper 必须先验证 owned identity、实际 bounds，捕获 workbook metadata fingerprint 与 pre-file digest、建立 shadow，再执行 write/Calculate、Value2 readback 校验、Save、稳定 post-file digest 与 post fingerprint；`shadow_file_sha256` 必须等于 `pre_file_sha256`，receipt 的 `receipt_id` 必须等于 request id，range 使用结构化 resolved bounds，metadata fingerprint 使用 `sha256:<hex>`。错误使用 existing ErrorCode 的固定优先级，`saved` 只能在全部验证成功后发布；ADR Accepted 不授权 production helper/COM/ToolBus/tools.json/rollback/assembly，实现与真机验收另卡。

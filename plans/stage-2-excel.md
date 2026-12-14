@@ -223,6 +223,7 @@
 | 7n helper-owned writable open | **TASK-450 ✅** | Windows platform / Excel helper | `tasks/TASK-450-excel-helper-owned-writable-open.md` | Review：request 只带 workbook path；helper 先校验路径，再以跨进程 mutex + kill-on-close job 保护 runner，创建 Excel、捕获完整 identity、先写 `writing` journal 再返回同值响应；fake opener 覆盖失败清理，真实 crash acceptance 仍归 TASK-444 |
 | 7o scalar-save payload contract | **TASK-451 ✅** | Excel T2.2 / governance ADR draft | `tasks/TASK-451-excel-helper-scalar-save-payload-contract.md` | Done：Draft ADR-0120 冻结 `execute_scalar_save` 的 exact A1/named-range selector、scalar、4096-cell/256 KiB 边界与 save receipt；PR #1075 checks 11/11，merge `4f5194f` / main CI `49188555279` success；等待人类接受 ADR 后再进入实现 |
 | 7p ADR-0120 review fixes | **TASK-452 ✅** | Excel T2.2 / governance ADR correction | `tasks/TASK-452-adr-0120-review-fixes.md` | Done：修正 metadata/range/file digest 分层、named-range scope、cell bound 复验、scalar readback、shadow equality、structured range 与 UserInteraction 映射；PR #1077 checks 11/11，merge `ecffd7a` / main CI `49202244697` success；ADR-0120 仍为 Draft，等待人类裁决 |
+| 7q ADR-0120 acceptance | **TASK-453 Review** | Excel T2.2 / ADR acceptance | `tasks/TASK-453-adr-0120-acceptance.md` | Review：ADR-0120 已获人类批准并转 Accepted；workflow spec 已同步 scoped scalar-save payload、layered receipt、shadow/readback/fingerprint 与失败投影；production helper/COM/ToolBus/tools.json/rollback/assembly 仍关闭 |
 | 6 | 待派单 | Excel T2.2 | dispatch 时创建 | 未开始（写入/重算/.Value2 校验/保存） |
 | 7 | 待派单 | Excel T2.3 | dispatch 时创建 | 未开始（图表生成/PNG 导出/不覆盖） |
 
