@@ -1,6 +1,6 @@
 # TASK-454 Excel save-helper scalar-save payload parser
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper control payload
 
 ---
@@ -132,6 +132,9 @@ git diff --check
 - `cargo run -q -p xtask -- docscan` → `0 error(s), 183 warning(s)`，PASSED。
 - `cargo run -q -p xtask -- check-ledger` → `0 error(s), 0 warning(s)`，PASSED。
 - `git diff --check` → 无输出，PASSED。
+- PR #1081 checks 11/11 success；merge
+  `d53738ad6f1ebc6e82d0452ce794d9b27cf65145`；post-merge main CI `49227996082`
+  success。
 
 ### 4. DoD 核对
 
@@ -141,7 +144,7 @@ git diff --check
 - [x] payload workbook path 在状态推进前绑定 session。
 - [x] malformed/drifted payload 不推进 phase、不新增 journal。
 - [x] README/Stage 2/PLAN/README/LEDGER 已同步 Review 状态。
-- [ ] PR/CI/merge/post-merge main CI 待执行。
+- [x] PR #1081 checks 11/11、merge 与 post-merge main CI `49227996082` 均完成。
 
 ### 5. 偏差
 
