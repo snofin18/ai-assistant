@@ -1,6 +1,6 @@
 # TASK-457 Excel save-helper shadow and file digest evidence
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper shadow + file digest
 
 ---
@@ -175,7 +175,8 @@ surface 零变化。
 - `cargo run -q -p xtask -- refscan` → `0 error(s), 0 warning(s)`，PASSED。
 - `cargo run -q -p xtask -- check-ledger` → `0 error(s), 0 warning(s)`，PASSED。
 - `git diff --check` → 无输出，PASSED。
-- PR/CI/merge/post-merge main CI 待提交 PR 后记录。
+- PR #1100 checks 11/11 success（push 与 PR 触发的两次 CI 均全绿）；merge
+  `2653659bd133d56474bdf013068f784f53c2b1ae`；post-merge main CI `49460741737` success。
 
 ### 4. DoD 核对
 
@@ -186,7 +187,7 @@ surface 零变化。
 - [x] 显式 cleanup 删除前复验 digest；不实现 Drop 自动删除。
 - [x] stable post-save digest 连续两次一致，最多 3 秒，持续 drift/timeout 返回 `TargetUnresponsive`。
 - [x] 专项、lib/bin、三平台 clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 待执行。
+- [x] PR #1100 checks 11/11、merge 与 post-merge main CI `49460741737` 均完成。
 
 ### 5. 偏差
 
