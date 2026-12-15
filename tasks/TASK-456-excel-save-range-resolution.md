@@ -1,6 +1,6 @@
 # TASK-456 Excel helper scoped scalar-save range resolution
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper range resolution
 
 ---
@@ -145,6 +145,9 @@ git diff --check
 - `cargo run -q -p xtask -- refscan` → `0 error(s), 0 warning(s)`，PASSED。
 - `cargo run -q -p xtask -- check-ledger` → `0 error(s), 0 warning(s)`，PASSED。
 - `git diff --check` → 无输出，PASSED。
+- PR #1098 checks 11/11 success；merge
+  `2b213f40a5bb6e6fd47d54e3bb6fff5a3e927a6d`；post-merge main CI `49443624756`
+  success。
 
 ### 4. DoD 核对
 
@@ -154,7 +157,7 @@ git diff --check
 - [x] canonical `$A$1` / `$A$1:$B$2` 和 actual rows/columns/cell_count 有单测。
 - [x] 不写值、不保存、不创建 shadow/receipt，不开放 production surface。
 - [x] 专项、lib/bin、clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 待执行。
+- [x] PR #1098 checks 11/11、merge 与 post-merge main CI `49443624756` 均完成。
 
 ### 5. 偏差
 
