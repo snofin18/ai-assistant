@@ -214,9 +214,9 @@ stale/foreign handle 均在副作用前 fail-closed；Save 仅由独立命令调
 
 - 产品/契约偏差：none。独立审查首轮 1 P1 + 3 P2 已全部按范围内修复；第二轮复审仅剩任务卡
   状态不一致，实现 PR #1102 内统一为 `Review` 后关闭；Done backfill 固化最终证据。
-- 工具通道偏差：本会话主线程显式 `exec_command` 的 shell 字段误填 `bash` 共 15 次；项目
-  `PreToolUse` hook 将命令重写为 PowerShell 执行，未在 bash/WSL 中执行命令。已停止使用
-  `bash` 字段并完成最终计数；该偏差不能宣称已彻底解决。
+- 工具通道偏差：本会话主线程显式 `exec_command` 的 shell 字段误填 `bash` 共 16 次；项目
+  `PreToolUse` hook 将命令重写为 PowerShell 执行，未在 bash/WSL 中执行命令。最后 1 次发生在
+  backfill 合并后的 guard-status 收尾查询；本节以 16 次为最终口径。该偏差不能宣称已彻底解决。
 - 独立审查者 shell 字段偏差：0 次；首轮、第二轮与最终确认均显式使用 `powershell`。
 
 ### 6. 新增长期记忆
