@@ -105,9 +105,18 @@ const INITIAL_STATE: [u32; 8] = [
 /// （见本模块不变量 1），因此调用方无需再处理格式失败。
 #[must_use]
 pub fn sha256_fingerprint(input: &str) -> String {
+    sha256_bytes_fingerprint(input.as_bytes())
+}
+
+/// 计算任意字节序列的 `sha256:<64 位小写 hex>` 指纹。
+///
+/// 文件字节摘要必须使用该格式，避免与 storage 口径的无前缀 `blob_id` 混用；
+/// 结果满足 `assistant_platform_api::Fingerprint::parse` 的格式要求。
+#[must_use]
+pub fn sha256_bytes_fingerprint(input: &[u8]) -> String {
     let mut encoded = String::with_capacity(71);
     encoded.push_str("sha256:");
-    encoded.push_str(&sha256_hex_bytes(input.as_bytes()));
+    encoded.push_str(&sha256_hex_bytes(input));
     encoded
 }
 
@@ -329,6 +338,18 @@ mod tests {
         assert_eq!(
             sha256_fingerprint("").strip_prefix("sha256:"),
             Some(sha256_hex_bytes(b"").as_str())
+        );
+    }
+
+    #[test]
+    fn test_sha256_bytes_fingerprint_hashes_arbitrary_bytes() {
+        assert_eq!(
+            sha256_bytes_fingerprint(b"abc"),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_bytes_fingerprint(&[0_u8, 0x80, 0xff]),
+            format!("sha256:{}", sha256_hex_bytes(&[0_u8, 0x80, 0xff]))
         );
     }
 

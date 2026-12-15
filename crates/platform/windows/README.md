@@ -184,6 +184,16 @@
   canonical worksheet、`$A$1`/`$A$1:$B$2`、bounds 与 `<=4096` cell count。该桥不写
   `Value2`、不 Calculate/Save、不创建 shadow/digest/receipt 或模型可见 Tool；真实
   scalar-save executor 仍未装配。
+- **Excel save-helper shadow and stable file digest evidence**（TASK-457 / ADR-0120）：
+  doc-hidden private store 只接受 helper 显式本地空 root，捕获 `<=32 MiB` 的 canonical
+  `.xlsx` 影子副本，强制 8 个 active shadow 与配置字节预算，以 create-new/sync 发布并
+  回读验证 `shadow_file_sha256 == pre_file_sha256`；返回的 evidence 不含物理路径，失败
+  不自动删除 shadow；create-new 后即使 write/sync 失败也计入 active 记录且不会被
+  验收或清理，同 request id 绑定不同证据返回 `VerifyFailed`，公开错误不泄露物理路径。
+  显式 `cleanup_verified` 仅在后续 rollback/fingerprint 验证后复验 digest 再清理。
+  `read_stable_workbook_file_sha256` 在 `(0,3s]` 内要求连续两次有界读取一致，入口或后续
+  transient missing/locked/empty 均在循环内重试，持续漂移或超时返回 `TargetUnresponsive`。
+  该卡不写 Value2、不 Save、不接 receipt/journal/helper executor 或 production Tool surface。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
