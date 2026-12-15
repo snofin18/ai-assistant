@@ -20,7 +20,7 @@ use super::process_watchdog::{
 use super::{
     ErrorCode, ExcelComBackend, ExcelOwnedProcessIdentity, ExcelRangeSelector, ExcelReadMode,
     ExcelWorkbookHandle, Path, PathBuf, PlatformError, PlatformResult, RunnerResponse, RunnerValue,
-    runner_protocol_error,
+    runner_protocol_error, save_helper::ExcelHelperRangeSelector,
 };
 
 pub(super) struct RunnerState {
@@ -316,6 +316,22 @@ impl RunnerState {
         backend
             .read_range(selector, mode)
             .map(RunnerValue::RangeSnapshot)
+    }
+
+    pub(super) fn resolve_save_helper_range<B>(
+        &self,
+        backend: &mut B,
+        runner_id: u64,
+        session_id: u64,
+        selector: &ExcelHelperRangeSelector,
+    ) -> RunnerResponse
+    where
+        B: ExcelComBackend,
+    {
+        self.workbook_for(runner_id, session_id)?;
+        backend
+            .resolve_save_helper_range(selector)
+            .map(RunnerValue::ResolvedSaveRange)
     }
 
     pub(super) fn verify_ownership<B>(

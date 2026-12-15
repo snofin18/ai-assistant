@@ -7,15 +7,21 @@
 use super::api::{calculation_mode, calculation_state};
 use super::{
     ErrorCode, ExcelCalculationInfo, ExcelCellValueType, ExcelComBackend, ExcelComRunner,
-    ExcelNamedRangeInfo, ExcelNamedRangeScope, ExcelOwnedProcessIdentity, ExcelRangeSelector,
-    ExcelRangeSnapshot, ExcelReadMode, ExcelRuntimeCell, ExcelWorkbookSnapshot, ExcelWorksheetInfo,
+    ExcelNamedRangeInfo, ExcelOwnedProcessIdentity, ExcelRangeSelector, ExcelRangeSnapshot,
+    ExcelReadMode, ExcelRuntimeCell, ExcelWorkbookSnapshot, ExcelWorksheetInfo,
     ExcelWorksheetSelector, MAX_EXCEL_NAMED_RANGES, MAX_EXCEL_RANGE_CELLS, MAX_EXCEL_WORKSHEETS,
     Path, PlatformError, PlatformResult, runner_protocol_error,
+    save_helper::{ExcelHelperRangeSelector, ExcelResolvedSaveRange},
 };
 use std::path::PathBuf;
 #[cfg(windows)]
 use variants::{collection_count, variant_from_bool, variant_from_i4, variant_from_string};
 
+#[cfg(windows)]
+#[path = "excel_com_runner_windows_save_helper.rs"]
+mod save_helper;
+#[cfg(windows)]
+pub(super) use save_helper::parse_named_range_scope;
 #[cfg(windows)]
 #[path = "excel_com_runner_windows_startup.rs"]
 mod startup;
@@ -234,6 +240,13 @@ impl ExcelComBackend for WindowsExcelComBackend {
         )
     }
 
+    fn resolve_save_helper_range(
+        &mut self,
+        selector: &ExcelHelperRangeSelector,
+    ) -> PlatformResult<ExcelResolvedSaveRange> {
+        save_helper::resolve_save_helper_range(self, selector)
+    }
+
     fn read_range(
         &mut self,
         selector: &ExcelRangeSelector,
@@ -345,32 +358,6 @@ impl ExcelComBackend for WindowsExcelComBackend {
         self.workbook = None;
         self.canonical_path = None;
         Ok(())
-    }
-}
-
-#[cfg(windows)]
-pub(super) fn parse_named_range_scope(
-    qualified_name: &str,
-) -> PlatformResult<(ExcelNamedRangeScope, String)> {
-    if let Some((scope_name, range_name)) = qualified_name.split_once('!') {
-        let scope_name = scope_name.trim().trim_matches('\'');
-        let range_name = range_name.trim();
-        if scope_name.is_empty() || range_name.is_empty() {
-            return Err(runner_protocol_error(
-                "Excel named range has an invalid worksheet-qualified name",
-            ));
-        }
-        Ok((
-            ExcelNamedRangeScope::Worksheet(scope_name.to_owned()),
-            range_name.to_owned(),
-        ))
-    } else if qualified_name.trim().is_empty() {
-        Err(runner_protocol_error("Excel named range has an empty name"))
-    } else {
-        Ok((
-            ExcelNamedRangeScope::Workbook,
-            qualified_name.trim().to_owned(),
-        ))
     }
 }
 
