@@ -29,9 +29,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
-#[cfg(test)]
-use dispatch::write_acceptance_command;
-use dispatch::{send_response, shutdown_command, shutdown_result};
+use dispatch::{execute_runner_command, send_response, shutdown_result};
 use excel_ownership_journal::ExcelOwnershipJournalStore;
 #[cfg(windows)]
 use process_watchdog::ExcelProcessWatchdogBackend;
@@ -50,6 +48,9 @@ pub use api::{
     MAX_EXCEL_COLUMN, MAX_EXCEL_NAMED_RANGES, MAX_EXCEL_RANGE_BYTES, MAX_EXCEL_RANGE_CELLS,
     MAX_EXCEL_ROW, MAX_EXCEL_WORKSHEETS,
 };
+#[doc(hidden)]
+#[path = "excel_com_runner_save_helper.rs"]
+pub mod save_helper;
 #[cfg(test)]
 use write_acceptance::ExcelWriteAcceptanceRequest;
 
@@ -164,6 +165,15 @@ trait ExcelComBackend: 'static {
         ))
     }
 
+    fn resolve_save_helper_range(
+        &mut self,
+        _selector: &save_helper::ExcelHelperRangeSelector,
+    ) -> PlatformResult<save_helper::ExcelResolvedSaveRange> {
+        Err(runner_protocol_error(
+            "Excel COM backend does not support save-helper range resolution",
+        ))
+    }
+
     fn verify_ownership(&self, _identity: &ExcelOwnedProcessIdentity) -> PlatformResult<()> {
         Err(runner_protocol_error(
             "Excel COM backend does not support ownership verification",
@@ -190,6 +200,7 @@ enum RunnerValue {
     CellText(String),
     WorkbookSnapshot(ExcelWorkbookSnapshot),
     RangeSnapshot(ExcelRangeSnapshot),
+    ResolvedSaveRange(save_helper::ExcelResolvedSaveRange),
 }
 
 type RunnerResponse = PlatformResult<RunnerValue>;
@@ -226,6 +237,7 @@ enum RunnerCommand {
         mode: ExcelReadMode,
         response: ResponseSender,
     },
+    ResolveSaveHelperRange(save_helper::ResolveSaveHelperRangeCommand),
     VerifyOwnership {
         runner_id: u64,
         session_id: u64,
@@ -591,87 +603,6 @@ where
         }
     }
     state.abandon(&mut backend)
-}
-
-fn execute_runner_command<B>(
-    state: &mut RunnerState,
-    backend: &mut B,
-    command: RunnerCommand,
-) -> (ResponseSender, RunnerResponse, bool)
-where
-    B: ExcelComBackend,
-{
-    match command {
-        RunnerCommand::CreateApplication(response) => {
-            (response, state.create_application(backend), false)
-        }
-        RunnerCommand::ApplicationProcessId(response) => {
-            (response, state.application_process_id(), false)
-        }
-        #[cfg(test)]
-        RunnerCommand::QuitApplication(response) => {
-            (response, state.quit_application(backend), false)
-        }
-        RunnerCommand::OpenReadOnlyWorkbook { path, response } => {
-            (response, state.open_read_only(backend, &path), false)
-        }
-        RunnerCommand::OpenWritableWorkbook { path, response } => {
-            (response, state.open_writable(backend, &path), false)
-        }
-        RunnerCommand::ReadActiveSheetText {
-            runner_id,
-            session_id,
-            address,
-            response,
-        } => (
-            response,
-            state.read_active_sheet_text(backend, runner_id, session_id, &address),
-            false,
-        ),
-        RunnerCommand::ReadWorkbook {
-            runner_id,
-            session_id,
-            response,
-        } => (
-            response,
-            state.read_workbook(backend, runner_id, session_id),
-            false,
-        ),
-        RunnerCommand::ReadRange {
-            runner_id,
-            session_id,
-            selector,
-            mode,
-            response,
-        } => (
-            response,
-            state.read_range(backend, runner_id, session_id, &selector, mode),
-            false,
-        ),
-        RunnerCommand::VerifyOwnership {
-            runner_id,
-            session_id,
-            response,
-        } => (
-            response,
-            state.verify_ownership(backend, runner_id, session_id),
-            false,
-        ),
-        #[cfg(test)]
-        RunnerCommand::WriteAcceptance { request, response } => {
-            write_acceptance_command(state, backend, response, &request)
-        }
-        RunnerCommand::CloseWorkbook {
-            runner_id,
-            session_id,
-            response,
-        } => (
-            response,
-            state.close_workbook(backend, runner_id, session_id),
-            false,
-        ),
-        RunnerCommand::Shutdown(response) => shutdown_command(state, backend, response),
-    }
 }
 
 fn expect_unit(response: RunnerResponse) -> PlatformResult<()> {

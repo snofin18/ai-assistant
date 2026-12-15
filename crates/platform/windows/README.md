@@ -176,6 +176,14 @@
   `CapabilityMissing`，保持原 phase、journal 与 request-id 窗口；不会再出现未执行 Save
   却返回 accepted/saved 的伪成功。真实 executor、COM save、readback、digest、shadow 与
   receipt 仍归后续卡。
+- **Excel save-helper scoped range resolution bridge**（TASK-456 / ADR-0120）：
+  `ExcelComRunner` 新增 `#[doc(hidden)]` 的
+  `resolve_save_helper_range_for_helper`。它只接受 A1 或带必填 scope 的 named range，
+  校验 workbook handle/session 后在专用 STA worker 上以 exact scope/name 唯一解析 COM
+  `RefersToRange`，要求 single rectangular area，并按实际 Row/Column/Rows/Columns 返回
+  canonical worksheet、`$A$1`/`$A$1:$B$2`、bounds 与 `<=4096` cell count。该桥不写
+  `Value2`、不 Calculate/Save、不创建 shadow/digest/receipt 或模型可见 Tool；真实
+  scalar-save executor 仍未装配。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

@@ -669,7 +669,7 @@ pub(super) fn range_address(selector: &ExcelRangeSelector) -> PlatformResult<Str
 }
 
 #[cfg(windows)]
-fn column_name(column: u32) -> PlatformResult<String> {
+pub(super) fn column_name(column: u32) -> PlatformResult<String> {
     if !(1..=MAX_EXCEL_COLUMN).contains(&column) {
         return Err(PlatformError::new(
             ErrorCode::ToolInvalidArgs,
