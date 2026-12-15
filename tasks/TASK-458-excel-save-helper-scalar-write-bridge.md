@@ -1,6 +1,6 @@
 # TASK-458 Excel save-helper scalar write and Save bridge
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper scalar write bridge
 
 ---
@@ -192,6 +192,10 @@ stale/foreign handle 均在副作用前 fail-closed；Save 仅由独立命令调
 - 独立审查首轮发现 1 P1 + 3 P2：聚合 readback 写前边界、property-put 接受任意名称、
   runner 测试覆盖缺口、任务卡状态不一致；前三项已修复。第二轮复审确认代码、契约与测试无
   P0–P2，唯一剩余卡片状态 P2 已由本提交统一为 Review。
+- PR #1102 checks 11/11 success（push run `49478605213` 与 pull_request run `49478665202`
+  均为 11/11，PR 汇总 22/22）；merge `97239c80219551f2db7a29d55bc926974dd2213b`；
+  post-merge main CI `49480787982` 首轮因 macOS runner 编译期 `.d` 写入 `os error 22`
+  失败，failed-job rerun attempt 2 success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 核对
 
@@ -203,13 +207,14 @@ stale/foreign handle 均在副作用前 fail-closed；Save 仅由独立命令调
 - [x] Windows backend 复验 selector resolved range 完全相等后才写 Value2。
 - [x] stale/foreign handle 与 invalid selector/scalar 在 backend 前 fail-closed。
 - [x] 专项、lib/bin、三平台 clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（本 PR 与 Done backfill 阶段补齐）。
+- [x] PR #1102 checks 11/11（push 与 pull_request）、merge `97239c8` 与 post-merge main CI
+  `49480787982` attempt 2 success 均完成。
 
 ### 5. 偏差
 
 - 产品/契约偏差：none。独立审查首轮 1 P1 + 3 P2 已全部按范围内修复；第二轮复审仅剩任务卡
-  状态不一致，本提交统一为 `Review` 后关闭。
-- 工具通道偏差：本会话主线程显式 `exec_command` 的 shell 字段误填 `bash` 共 14 次；项目
+  状态不一致，实现 PR #1102 内统一为 `Review` 后关闭；Done backfill 固化最终证据。
+- 工具通道偏差：本会话主线程显式 `exec_command` 的 shell 字段误填 `bash` 共 15 次；项目
   `PreToolUse` hook 将命令重写为 PowerShell 执行，未在 bash/WSL 中执行命令。已停止使用
   `bash` 字段并完成最终计数；该偏差不能宣称已彻底解决。
 - 独立审查者 shell 字段偏差：0 次；首轮、第二轮与最终确认均显式使用 `powershell`。
