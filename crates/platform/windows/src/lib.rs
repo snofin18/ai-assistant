@@ -79,6 +79,9 @@ mod excel_save_helper_recovery_identity;
 mod excel_save_helper_recovery_provider;
 #[cfg(windows)]
 mod excel_save_helper_recovery_runtime;
+#[cfg(any(windows, test))]
+#[doc(hidden)]
+pub mod excel_save_helper_shadow;
 #[cfg(windows)]
 pub use excel_save_helper_recovery_provider::WindowsRecoveryProvider;
 #[cfg(all(test, windows))]
