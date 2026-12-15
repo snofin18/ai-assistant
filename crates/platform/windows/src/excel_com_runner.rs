@@ -174,6 +174,23 @@ trait ExcelComBackend: 'static {
         ))
     }
 
+    fn write_save_helper_scalar(
+        &mut self,
+        _expected: &save_helper::ExcelResolvedSaveRange,
+        _selector: &save_helper::ExcelHelperRangeSelector,
+        _scalar: &save_helper::ExcelSaveHelperScalar,
+    ) -> PlatformResult<save_helper::ExcelSaveHelperScalarReadback> {
+        Err(runner_protocol_error(
+            "Excel COM backend does not support save-helper scalar writes",
+        ))
+    }
+
+    fn save_workbook_for_save_helper(&mut self) -> PlatformResult<()> {
+        Err(runner_protocol_error(
+            "Excel COM backend does not support save-helper workbook Save",
+        ))
+    }
+
     fn verify_ownership(&self, _identity: &ExcelOwnedProcessIdentity) -> PlatformResult<()> {
         Err(runner_protocol_error(
             "Excel COM backend does not support ownership verification",
@@ -201,6 +218,7 @@ enum RunnerValue {
     WorkbookSnapshot(ExcelWorkbookSnapshot),
     RangeSnapshot(ExcelRangeSnapshot),
     ResolvedSaveRange(save_helper::ExcelResolvedSaveRange),
+    SaveHelperReadback(save_helper::ExcelSaveHelperScalarReadback),
 }
 
 type RunnerResponse = PlatformResult<RunnerValue>;
@@ -237,7 +255,7 @@ enum RunnerCommand {
         mode: ExcelReadMode,
         response: ResponseSender,
     },
-    ResolveSaveHelperRange(save_helper::ResolveSaveHelperRangeCommand),
+    SaveHelper(save_helper::SaveHelperCommand),
     VerifyOwnership {
         runner_id: u64,
         session_id: u64,

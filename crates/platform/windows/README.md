@@ -194,6 +194,15 @@
   `read_stable_workbook_file_sha256` 在 `(0,3s]` 内要求连续两次有界读取一致，入口或后续
   transient missing/locked/empty 均在循环内重试，持续漂移或超时返回 `TargetUnresponsive`。
   该卡不写 Value2、不 Save、不接 receipt/journal/helper executor 或 production Tool surface。
+- **Excel save-helper closed scalar write and Save bridge**（TASK-458 / ADR-0120）：
+  doc-hidden save-helper bridge 新增 closed `ExcelSaveHelperScalar`（blank、boolean、finite
+  number、非空 bounded non-formula text）和 path-free `ExcelSaveHelperScalarReadback`。
+  `write_save_helper_scalar_for_helper` 在 worker 上重新解析精确 selector、要求实际 resolved
+  range 与 expected 完全一致后才写 `Range.Value2`、调用 `Application.Calculate` 并回读
+  Value2/Formula；`save_workbook_for_save_helper` 是独立的窄 Save 命令，write 命令不会隐式
+  Save。readback 构造强制 mode、rows/columns、cell count 与 canonical address 一致；invalid
+  scalar/selector、stale/foreign handle 均在 backend 前 fail-closed。该卡不创建 shadow、
+  不计算 digest/fingerprint、不写 receipt/journal、不装配 executor 或 production Tool surface。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

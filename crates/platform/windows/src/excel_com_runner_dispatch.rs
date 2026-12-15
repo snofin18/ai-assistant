@@ -56,8 +56,8 @@ where
             response,
             state.read_range(backend, runner_id, session_id, &selector, mode),
         ),
-        RunnerCommand::ResolveSaveHelperRange(command) => {
-            super::save_helper::execute_resolve_save_helper_range_command(state, backend, command)
+        RunnerCommand::SaveHelper(command) => {
+            super::save_helper::execute_save_helper_command(state, backend, command)
         }
         RunnerCommand::VerifyOwnership {
             runner_id,

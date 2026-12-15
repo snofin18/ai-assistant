@@ -9,10 +9,9 @@ use super::{
     ComVariant, ErrorCode, ExcelRangeSelector, ExcelWorksheetSelector, PlatformError,
     PlatformResult, WindowsExcelComBackend, get_dispatch_property,
     get_dispatch_property_with_i4_argument, get_dispatch_property_with_string_argument,
-    invoke_method_with_arguments, member_dispatch_id, runner_protocol_error, variant_from_bool,
-    variant_from_string,
+    invoke_method_with_arguments, put_value2_scalar_property, runner_protocol_error,
+    variant_from_bool, variant_from_string,
 };
-use std::mem::ManuallyDrop;
 
 impl WindowsExcelComBackend {
     pub(super) fn execute_write_acceptance_request(
@@ -26,7 +25,7 @@ impl WindowsExcelComBackend {
             } => {
                 scalar.validate()?;
                 let range = self.resolve_range(selector)?;
-                put_variant_property(&range, "Value2", variant_from_scalar(scalar))
+                put_value2_scalar_property(&range, variant_from_scalar(scalar))
             }
             ExcelWriteAcceptanceRequest::Recalculate { .. } => {
                 let application = self.application.as_ref().ok_or_else(|| {
@@ -88,60 +87,5 @@ fn variant_from_scalar(scalar: &ExcelScalarValue) -> ComVariant {
         ExcelScalarValue::Boolean(value) => variant_from_bool(*value),
         ExcelScalarValue::Number(value) => ComVariant::from(*value),
         ExcelScalarValue::Text(value) => variant_from_string(value),
-    }
-}
-
-fn put_variant_property(
-    dispatch: &windows::Win32::System::Com::IDispatch,
-    property_name: &str,
-    value: ComVariant,
-) -> PlatformResult<()> {
-    use windows::Win32::System::Com::{DISPATCH_PROPERTYPUT, DISPPARAMS};
-    use windows::Win32::System::Ole::DISPID_PROPERTYPUT;
-    use windows::Win32::System::Variant::VariantClear;
-
-    let dispatch_id = member_dispatch_id(dispatch, property_name)?;
-    // VARIANT owns a Drop implementation. Suppress it while the explicit
-    // VariantClear below enforces exactly one cleanup on success and failure.
-    let mut value = ManuallyDrop::new(value);
-    let mut named_argument = DISPID_PROPERTYPUT;
-    let parameters = DISPPARAMS {
-        rgvarg: &raw mut *value,
-        rgdispidNamedArgs: &raw mut named_argument,
-        cArgs: 1,
-        cNamedArgs: 1,
-    };
-    // SAFETY: the dispatch id, value, and named DISPID live for the synchronous
-    // Invoke call. No result VARIANT is requested.
-    let invoke_result = unsafe {
-        dispatch.Invoke(
-            dispatch_id,
-            &windows::core::GUID::zeroed(),
-            0,
-            DISPATCH_PROPERTYPUT,
-            &raw const parameters,
-            None,
-            None,
-            None,
-        )
-    };
-    // SAFETY: the VARIANT was initialized above and is cleared exactly once.
-    let clear_result = unsafe { VariantClear(&raw mut *value) };
-    match (invoke_result, clear_result) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) => Err(crate::error::error_from_hresult(
-            error.code().0,
-            &format!("IDispatch.Invoke({property_name}=scalar)"),
-        )),
-        (Ok(()), Err(error)) => Err(crate::error::error_from_hresult(
-            error.code().0,
-            "VariantClear(scalar property put)",
-        )),
-        (Err(invoke_error), Err(clear_error)) => Err(PlatformError::new(
-            ErrorCode::Fatal,
-            format!(
-                "IDispatch.Invoke({property_name}=scalar) failed: {invoke_error}; VariantClear also failed: {clear_error}"
-            ),
-        )),
     }
 }

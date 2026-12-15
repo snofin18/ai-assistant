@@ -1,12 +1,14 @@
-//! Closed selector and resolved-range types for the private save helper.
+//! Closed selector, scalar, and readback types for the private save helper.
 //!
 //! Responsibilities:
 //! - validate scoped named-range and A1 selectors before any COM dispatch;
 //! - represent one canonical single-rectangle resolved range;
-//! - enforce Excel bounds and the ADR-0120 4096-cell limit.
+//! - validate closed ADR-0120 scalars and expose the private write/readback/Save bridge;
+//! - enforce Excel bounds, shape/mode consistency, and the ADR-0120 4096-cell limit.
 //!
 //! Boundaries:
-//! - no COM object, workbook write, save, shadow, receipt, or Tool exposure;
+//! - no COM object, shadow, digest, receipt, journal, executor, or Tool exposure;
+//! - no arbitrary COM member names; Save is only a separate closed command;
 //! - no sheet-qualified or relative A1 address;
 //! - no acceptance of a declared range without later actual COM bounds checks.
 
@@ -18,6 +20,11 @@ use super::{
     ExcelWorksheetSelector, MAX_EXCEL_COLUMN, MAX_EXCEL_RANGE_CELLS, MAX_EXCEL_ROW, ResponseSender,
     RunnerCommand, RunnerResponse, RunnerState, RunnerValue, runner_protocol_error,
 };
+
+#[path = "excel_com_runner_save_helper_scalar.rs"]
+mod scalar;
+
+pub use scalar::{ExcelSaveHelperScalar, ExcelSaveHelperScalarReadback};
 
 /// Closed range selector accepted by the private save-helper runner bridge.
 #[doc(hidden)]
@@ -78,6 +85,30 @@ pub(super) struct ResolveSaveHelperRangeCommand {
     pub(super) response: ResponseSender,
 }
 
+/// Worker-thread command carrying one closed save-helper scalar write.
+pub(super) struct WriteSaveHelperScalarCommand {
+    pub(super) runner_id: u64,
+    pub(super) session_id: u64,
+    pub(super) expected: ExcelResolvedSaveRange,
+    pub(super) selector: ExcelHelperRangeSelector,
+    pub(super) scalar: ExcelSaveHelperScalar,
+    pub(super) response: ResponseSender,
+}
+
+/// Worker-thread command carrying the separate closed Save request.
+pub(super) struct SaveWorkbookForSaveHelperCommand {
+    pub(super) runner_id: u64,
+    pub(super) session_id: u64,
+    pub(super) response: ResponseSender,
+}
+
+/// Closed save-helper worker command set.
+pub(super) enum SaveHelperCommand {
+    Resolve(ResolveSaveHelperRangeCommand),
+    Write(WriteSaveHelperScalarCommand),
+    Save(SaveWorkbookForSaveHelperCommand),
+}
+
 impl ExcelComRunner {
     /// Resolves one scoped save-helper range without writing or saving.
     ///
@@ -100,17 +131,108 @@ impl ExcelComRunner {
         let runner_id = workbook.runner_id;
         let session_id = workbook.session_id;
         match self.dispatch(|response| {
-            RunnerCommand::ResolveSaveHelperRange(ResolveSaveHelperRangeCommand {
+            RunnerCommand::SaveHelper(SaveHelperCommand::Resolve(ResolveSaveHelperRangeCommand {
                 runner_id,
                 session_id,
                 selector,
                 response,
-            })
+            }))
         })? {
             RunnerValue::ResolvedSaveRange(resolved) => Ok(resolved),
             _ => Err(runner_protocol_error(
                 "Excel COM runner returned no resolved save-helper range",
             )),
+        }
+    }
+
+    /// Writes one closed scalar to the expected resolved range and returns both readbacks.
+    ///
+    /// The worker re-resolves the selector and requires exact equality with
+    /// `expected` before writing `Range.Value2`, recalculating, and reading
+    /// `Value2` plus `Formula`. It deliberately does not call `Save`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ToolInvalidArgs` for invalid scalar/selector or stale/foreign
+    /// handles, `VerifyFailed` when the live range differs from `expected` or
+    /// readback shape/mode is inconsistent, and the backend's typed failure.
+    #[doc(hidden)]
+    pub fn write_save_helper_scalar_for_helper(
+        &self,
+        workbook: &ExcelWorkbookHandle,
+        expected: ExcelResolvedSaveRange,
+        selector: ExcelHelperRangeSelector,
+        scalar: ExcelSaveHelperScalar,
+    ) -> PlatformResult<ExcelSaveHelperScalarReadback> {
+        selector.validate()?;
+        scalar.validate_for_range(expected.cell_count())?;
+        let runner_id = workbook.runner_id;
+        let session_id = workbook.session_id;
+        match self.dispatch(|response| {
+            RunnerCommand::SaveHelper(SaveHelperCommand::Write(WriteSaveHelperScalarCommand {
+                runner_id,
+                session_id,
+                expected,
+                selector,
+                scalar,
+                response,
+            }))
+        })? {
+            RunnerValue::SaveHelperReadback(readback) => Ok(readback),
+            _ => Err(runner_protocol_error(
+                "Excel COM runner returned no save-helper scalar readback",
+            )),
+        }
+    }
+
+    /// Saves the open helper-owned workbook without accepting any other operation.
+    ///
+    /// Callers must only invoke this after scalar readback verification and
+    /// pre-save evidence capture have succeeded.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ToolInvalidArgs` for a stale/foreign handle and preserves the
+    /// backend's typed Save failure.
+    #[doc(hidden)]
+    pub fn save_workbook_for_save_helper(
+        &self,
+        workbook: &ExcelWorkbookHandle,
+    ) -> PlatformResult<()> {
+        let runner_id = workbook.runner_id;
+        let session_id = workbook.session_id;
+        match self.dispatch(|response| {
+            RunnerCommand::SaveHelper(SaveHelperCommand::Save(SaveWorkbookForSaveHelperCommand {
+                runner_id,
+                session_id,
+                response,
+            }))
+        })? {
+            RunnerValue::Unit => Ok(()),
+            _ => Err(runner_protocol_error(
+                "Excel COM runner returned an unexpected save-helper Save response",
+            )),
+        }
+    }
+}
+
+pub(super) fn execute_save_helper_command<B>(
+    state: &RunnerState,
+    backend: &mut B,
+    command: SaveHelperCommand,
+) -> (ResponseSender, RunnerResponse, bool)
+where
+    B: ExcelComBackend,
+{
+    match command {
+        SaveHelperCommand::Resolve(command) => {
+            execute_resolve_save_helper_range_command(state, backend, command)
+        }
+        SaveHelperCommand::Write(command) => {
+            execute_write_save_helper_scalar_command(state, backend, command)
+        }
+        SaveHelperCommand::Save(command) => {
+            execute_save_workbook_for_save_helper_command(state, backend, command)
         }
     }
 }
@@ -131,6 +253,38 @@ where
             command.session_id,
             &command.selector,
         ),
+        false,
+    )
+}
+
+pub(super) fn execute_write_save_helper_scalar_command<B>(
+    state: &RunnerState,
+    backend: &mut B,
+    command: WriteSaveHelperScalarCommand,
+) -> (ResponseSender, RunnerResponse, bool)
+where
+    B: ExcelComBackend,
+{
+    let result = (|| {
+        state.workbook_for(command.runner_id, command.session_id)?;
+        backend
+            .write_save_helper_scalar(&command.expected, &command.selector, &command.scalar)
+            .map(RunnerValue::SaveHelperReadback)
+    })();
+    (command.response, result, false)
+}
+
+pub(super) fn execute_save_workbook_for_save_helper_command<B>(
+    state: &RunnerState,
+    backend: &mut B,
+    command: SaveWorkbookForSaveHelperCommand,
+) -> (ResponseSender, RunnerResponse, bool)
+where
+    B: ExcelComBackend,
+{
+    (
+        command.response,
+        state.save_workbook_for_save_helper(backend, command.runner_id, command.session_id),
         false,
     )
 }
@@ -243,6 +397,20 @@ impl ExcelResolvedSaveRange {
     #[must_use]
     pub const fn cell_count(&self) -> u32 {
         self.cell_count
+    }
+}
+
+pub(super) fn require_resolved_range_match(
+    expected: &ExcelResolvedSaveRange,
+    actual: &ExcelResolvedSaveRange,
+) -> PlatformResult<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(PlatformError::new(
+            ErrorCode::VerifyFailed,
+            "Excel save-helper live resolved range differs from the expected range",
+        ))
     }
 }
 
