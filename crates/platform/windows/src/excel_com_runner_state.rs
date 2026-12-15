@@ -334,6 +334,21 @@ impl RunnerState {
             .map(RunnerValue::ResolvedSaveRange)
     }
 
+    pub(super) fn save_workbook_for_save_helper<B>(
+        &self,
+        backend: &mut B,
+        runner_id: u64,
+        session_id: u64,
+    ) -> RunnerResponse
+    where
+        B: ExcelComBackend,
+    {
+        self.workbook_for(runner_id, session_id)?;
+        backend
+            .save_workbook_for_save_helper()
+            .map(|()| RunnerValue::Unit)
+    }
+
     pub(super) fn verify_ownership<B>(
         &self,
         backend: &B,

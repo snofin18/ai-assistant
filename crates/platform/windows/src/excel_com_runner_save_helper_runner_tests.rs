@@ -252,3 +252,227 @@ fn test_runner_rejects_foreign_workbook_handle_before_backend() -> PlatformResul
         .map_err(|error| runner_protocol_error(format!("remove test workbook: {error}")))?;
     Ok(())
 }
+
+#[derive(Debug, Clone, PartialEq)]
+enum ScalarWriteEvent {
+    Write(ExcelSaveHelperScalar),
+    Calculate,
+    ReadValue2,
+    ReadFormula,
+    Save,
+}
+
+type ScalarEvents = Arc<std::sync::Mutex<Vec<ScalarWriteEvent>>>;
+
+struct ScalarWriteBackend {
+    events: ScalarEvents,
+    fail_write: Option<ErrorCode>,
+    fail_save: Option<ErrorCode>,
+    created: bool,
+    opened: bool,
+}
+
+impl ScalarWriteBackend {
+    fn new(
+        events: ScalarEvents,
+        fail_write: Option<ErrorCode>,
+        fail_save: Option<ErrorCode>,
+    ) -> Self {
+        Self {
+            events,
+            fail_write,
+            fail_save,
+            created: false,
+            opened: false,
+        }
+    }
+}
+
+impl ExcelComBackend for ScalarWriteBackend {
+    fn create_application(&mut self) -> PlatformResult<()> {
+        self.created = true;
+        Ok(())
+    }
+
+    fn application_identity(&mut self) -> PlatformResult<ExcelOwnedProcessIdentity> {
+        ExcelOwnedProcessIdentity::new(
+            458,
+            458,
+            r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE".to_owned(),
+        )
+    }
+
+    fn open_writable(&mut self, _path: &Path) -> PlatformResult<()> {
+        if !self.created || self.opened {
+            return Err(runner_protocol_error(
+                "fake scalar-write backend cannot open a workbook in its current state",
+            ));
+        }
+        self.opened = true;
+        Ok(())
+    }
+
+    fn write_save_helper_scalar(
+        &mut self,
+        expected: &ExcelResolvedSaveRange,
+        selector: &ExcelHelperRangeSelector,
+        scalar: &ExcelSaveHelperScalar,
+    ) -> PlatformResult<ExcelSaveHelperScalarReadback> {
+        if !self.opened {
+            return Err(runner_protocol_error(
+                "fake scalar-write backend has no open workbook",
+            ));
+        }
+        let resolved = resolved_from_test_selector(selector)?;
+        require_resolved_range_match(expected, &resolved)?;
+        push_scalar_event(&self.events, ScalarWriteEvent::Write(scalar.clone()))?;
+        if let Some(code) = self.fail_write {
+            return Err(PlatformError::new(code, "injected scalar write failure"));
+        }
+        push_scalar_event(&self.events, ScalarWriteEvent::Calculate)?;
+        let value2 = scalar_snapshot(
+            ExcelReadMode::Value2,
+            expected.rows(),
+            expected.columns(),
+            expected.a1_address(),
+        )?;
+        push_scalar_event(&self.events, ScalarWriteEvent::ReadValue2)?;
+        let formula = scalar_snapshot(
+            ExcelReadMode::Formula,
+            expected.rows(),
+            expected.columns(),
+            expected.a1_address(),
+        )?;
+        push_scalar_event(&self.events, ScalarWriteEvent::ReadFormula)?;
+        ExcelSaveHelperScalarReadback::new(resolved, value2, formula)
+    }
+
+    fn save_workbook_for_save_helper(&mut self) -> PlatformResult<()> {
+        if !self.opened {
+            return Err(runner_protocol_error(
+                "fake scalar-write backend has no workbook to save",
+            ));
+        }
+        push_scalar_event(&self.events, ScalarWriteEvent::Save)?;
+        if let Some(code) = self.fail_save {
+            return Err(PlatformError::new(code, "injected save failure"));
+        }
+        Ok(())
+    }
+
+    fn close_workbook(&mut self) -> PlatformResult<()> {
+        self.opened = false;
+        Ok(())
+    }
+
+    fn quit_application(&mut self) -> PlatformResult<()> {
+        self.created = false;
+        Ok(())
+    }
+}
+
+fn scalar_snapshot(
+    mode: ExcelReadMode,
+    rows: u32,
+    columns: u32,
+    address: &str,
+) -> PlatformResult<ExcelRangeSnapshot> {
+    let mut cells = Vec::new();
+    for row in 1..=rows {
+        for column in 1..=columns {
+            cells.push(ExcelRuntimeCell::new(
+                row,
+                column,
+                ExcelCellValueType::Number,
+                "1".to_owned(),
+            )?);
+        }
+    }
+    ExcelRangeSnapshot::new(address.to_owned(), rows, columns, mode, cells)
+}
+
+fn resolved_from_test_selector(
+    selector: &ExcelHelperRangeSelector,
+) -> PlatformResult<ExcelResolvedSaveRange> {
+    match selector {
+        ExcelHelperRangeSelector::A1 {
+            start_row,
+            start_column,
+            end_row,
+            end_column,
+            ..
+        } => {
+            let rows = end_row
+                .checked_sub(*start_row)
+                .and_then(|difference| difference.checked_add(1))
+                .ok_or_else(|| runner_protocol_error("inverted test selector rows"))?;
+            let columns = end_column
+                .checked_sub(*start_column)
+                .and_then(|difference| difference.checked_add(1))
+                .ok_or_else(|| runner_protocol_error("inverted test selector columns"))?;
+            ExcelResolvedSaveRange::new(
+                "Sheet1".to_owned(),
+                *start_row,
+                *start_column,
+                rows,
+                columns,
+            )
+        }
+        ExcelHelperRangeSelector::NamedRange { .. } => {
+            ExcelResolvedSaveRange::new("Sheet1".to_owned(), 1, 1, 2, 2)
+        }
+    }
+}
+
+fn scalar_write_runner(
+    fail_write: Option<ErrorCode>,
+    fail_save: Option<ErrorCode>,
+) -> PlatformResult<(ExcelComRunner, ScalarEvents)> {
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let backend_events = Arc::clone(&events);
+    let runner = ExcelComRunner::spawn(move || {
+        ScalarWriteBackend::new(backend_events, fail_write, fail_save)
+    })?;
+    Ok((runner, events))
+}
+
+fn open_writable_test_workbook(
+    runner: &ExcelComRunner,
+    path: &Path,
+) -> PlatformResult<ExcelWorkbookHandle> {
+    runner.create_application()?;
+    runner.open_writable_for_save_helper(path)
+}
+
+fn expected_two_by_two_range() -> PlatformResult<ExcelResolvedSaveRange> {
+    ExcelResolvedSaveRange::new("Sheet1".to_owned(), 1, 1, 2, 2)
+}
+
+fn push_scalar_event(events: &ScalarEvents, event: ScalarWriteEvent) -> PlatformResult<()> {
+    events
+        .lock()
+        .map_err(|_| PlatformError::new(ErrorCode::Fatal, "scalar event lock poisoned"))?
+        .push(event);
+    Ok(())
+}
+
+fn scalar_events(events: &ScalarEvents) -> PlatformResult<Vec<ScalarWriteEvent>> {
+    events
+        .lock()
+        .map(|guard| guard.clone())
+        .map_err(|_| PlatformError::new(ErrorCode::Fatal, "scalar event lock poisoned"))
+}
+
+fn expect_failure<T>(result: PlatformResult<T>, context: &str) -> PlatformResult<PlatformError> {
+    result
+        .err()
+        .ok_or_else(|| runner_protocol_error(format!("{context} was accepted")))
+}
+
+fn remove_test_workbook(path: &Path) -> PlatformResult<()> {
+    std::fs::remove_file(path)
+        .map_err(|error| runner_protocol_error(format!("remove test workbook: {error}")))
+}
+
+#[path = "excel_com_runner_save_helper_scalar_runner_tests.rs"]
+mod scalar_runner_tests;

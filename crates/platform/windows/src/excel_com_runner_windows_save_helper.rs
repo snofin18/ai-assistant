@@ -45,6 +45,13 @@ pub(super) fn resolve_save_helper_range(
     backend: &WindowsExcelComBackend,
     selector: &ExcelHelperRangeSelector,
 ) -> PlatformResult<ExcelResolvedSaveRange> {
+    resolve_save_helper_range_dispatch(backend, selector).map(|(_range, resolved)| resolved)
+}
+
+pub(super) fn resolve_save_helper_range_dispatch(
+    backend: &WindowsExcelComBackend,
+    selector: &ExcelHelperRangeSelector,
+) -> PlatformResult<(IDispatch, ExcelResolvedSaveRange)> {
     let workbook = backend
         .workbook
         .as_ref()
@@ -60,7 +67,7 @@ pub(super) fn resolve_save_helper_range(
 fn resolve_a1(
     workbook: &IDispatch,
     selector: &ExcelHelperRangeSelector,
-) -> PlatformResult<ExcelResolvedSaveRange> {
+) -> PlatformResult<(IDispatch, ExcelResolvedSaveRange)> {
     let ExcelHelperRangeSelector::A1 {
         worksheet,
         start_row,
@@ -101,14 +108,24 @@ fn resolve_a1(
             "Excel resolved A1 bounds differ from the declared selector",
         ));
     }
-    Ok(resolved)
+    Ok((range, resolved))
 }
 
 fn resolve_named_range(
     workbook: &IDispatch,
     requested_name: &str,
     requested_scope: &ExcelNamedRangeScope,
-) -> PlatformResult<ExcelResolvedSaveRange> {
+) -> PlatformResult<(IDispatch, ExcelResolvedSaveRange)> {
+    let range = find_named_range_target(workbook, requested_name, requested_scope)?;
+    let resolved = resolve_range_metrics(&range)?;
+    Ok((range, resolved))
+}
+
+fn find_named_range_target(
+    workbook: &IDispatch,
+    requested_name: &str,
+    requested_scope: &ExcelNamedRangeScope,
+) -> PlatformResult<IDispatch> {
     let names = get_dispatch_property(workbook, "Names")?;
     let count = collection_count(&names, "Names")?;
     if count > MAX_EXCEL_NAMED_RANGES {
@@ -142,8 +159,7 @@ fn resolve_named_range(
             "Excel named range was not found with the requested scope",
         )
     })?;
-    let range = get_dispatch_property(&definition, "RefersToRange")?;
-    resolve_range_metrics(&range)
+    get_dispatch_property(&definition, "RefersToRange")
 }
 
 fn resolve_range_metrics(range: &IDispatch) -> PlatformResult<ExcelResolvedSaveRange> {
