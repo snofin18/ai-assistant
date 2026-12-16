@@ -1,6 +1,6 @@
 # TASK-461 Excel save-helper receipt JSON and journal/response binding
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper receipt JSON and control response
 
 ---
@@ -193,6 +193,10 @@ git diff --check
   `check-ledger` → `0 error(s), 0 warning(s)`，PASSED；`git diff --check` → PASSED。
 - 独立复审首轮发现两个 P3（payload 与 journal 全字段等价覆盖不足；DRIFT 模板字段
   不完整），均已修复；复核结论 **No findings（P0–P3）**。前一轮 P1/P2/P3 修复保持。
+- PR #1118 checks 22/22 completed（push run `49739366010`、pull_request run
+  `49739375648`：21 success + 1 skipped，0 failed）；merge
+  `506fe5b8a99ccb5b9d2e260ad80ece932b106186`；post-merge main CI `49741545699`
+  success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 核对
 
@@ -202,7 +206,7 @@ git diff --check
 - [x] `saved` journal 与 execute_scalar_save accepted response 由同一 typed receipt 确定性渲染；其他 phase 不带。
 - [x] typed receipt + fake executor 正负测试完整，既有 control/journal/server 测试通过。
 - [x] 专项、lib/bin、三平台 clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR #1118 CI、merge `506fe5b` 与 post-merge main CI `49741545699` success 均完成。
 
 ### 5. 偏差
 
@@ -219,8 +223,9 @@ DRIFT-461-1
   独立复审首轮两个 P3 已修复，复核 No findings（P0–P3）。
 - 内部可见性：`cdp/mod.rs` 仅扩展现有纯 JSON `pub(crate)` helper 到 Windows 生产目标，
   未扩大 crate/public API；control/server 私有模块内 `pub` 也不对外导出。
-- 工具通道偏差：本任务主线程显式 `exec_command` 的 shell 字段误填 `bash` 12 次，均由
-  项目 `PreToolUse` hook 重写为 PowerShell 执行；最终审计在 Done 收口时复核。
+- 工具通道偏差：本任务主线程显式 `exec_command` 的 shell 字段误填 `bash` 17 次，均由
+  项目 `PreToolUse` hook 重写为 PowerShell 执行；Done 回填与最终收尾均显式使用
+  `powershell`，最终计数为 17。
 - 独立审查者 shell 字段偏差：本轮初审与复核均 0 次，全部显式 `powershell`。
 - response payload 测试直接经 `assistant-ipc::LocalControlPayload::new` 与集合推导构造
   真实 payload，未新增可序列化类型、未引入禁词，也未增加卡外源文件。
