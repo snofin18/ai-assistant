@@ -15,10 +15,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::excel_save_helper_control::{ControlEnvelope, ControlSession, WritableWorkbookOpen};
+use crate::excel_save_helper_control::{
+    ControlEnvelope, ControlSession, WritableWorkbookOpen, accepted_response,
+    accepted_response_payload,
+};
 use assistant_ipc::{
-    IpcError, LocalControlChannel, LocalControlPayload, LocalControlResponse, NamedPipeTransport,
-    Transport, WireMessage, generate_session_id, local_control_excel_save_helper_capability,
+    IpcError, LocalControlChannel, LocalControlResponse, NamedPipeTransport, Transport,
+    WireMessage, generate_session_id, local_control_excel_save_helper_capability,
     local_control_excel_save_helper_is_negotiated, peer_process_image_path, server_handshake,
     validate_authentication_token,
 };
@@ -307,41 +310,9 @@ fn serve_control_loop<T: Transport>(
         }
 
         let response_result = (|| {
-            let mut response_value = request.payload.as_value().clone();
-            let fields = response_value
-                .as_object_mut()
-                .ok_or(HelperServerError::Ipc)?;
-            fields.clear();
-            let operation = if control.is_control_closed() {
-                "control_closed"
-            } else {
-                "accepted"
-            };
-            fields.insert("operation".to_owned(), operation.into());
-            fields.insert("phase".to_owned(), control.phase_name().into());
-            fields.insert(
-                "control_closed".to_owned(),
-                control.is_control_closed().into(),
-            );
-            if let Some(excel_identity) = control.accepted_excel_identity(&envelope) {
-                let mut identity_value = request.payload.as_value().clone();
-                let identity_fields = identity_value
-                    .as_object_mut()
-                    .ok_or(HelperServerError::Ipc)?;
-                identity_fields.clear();
-                identity_fields.insert("process_id".to_owned(), excel_identity.process_id.into());
-                identity_fields.insert(
-                    "start_time_100ns".to_owned(),
-                    excel_identity.start_time_100ns.into(),
-                );
-                identity_fields.insert(
-                    "executable_path".to_owned(),
-                    excel_identity.executable_path.clone().into(),
-                );
-                fields.insert("excel_identity".to_owned(), identity_value);
-            }
             let response_payload =
-                LocalControlPayload::new(response_value).map_err(HelperServerError::from)?;
+                accepted_response_payload(&request.payload, accepted_response(control, &envelope))
+                    .map_err(HelperServerError::from)?;
             let response =
                 LocalControlResponse::new(request.channel, request.request_id, response_payload);
             transport

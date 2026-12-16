@@ -14,7 +14,8 @@ use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 use crate::cdp::{JsonValue, encode, object, string, unsigned};
 
 use super::{
-    CONTROL_SCHEMA_VERSION, JournalBinding, Phase, control_invalid, encode_excel_identity,
+    CONTROL_SCHEMA_VERSION, JournalBinding, Phase, ValidatedNamedScope, ValidatedSaveRange,
+    ValidatedSaveReceipt, ValidatedWorksheet, control_invalid, encode_excel_identity,
     encode_helper_identity,
 };
 
@@ -129,31 +130,144 @@ fn render_journal(
     let excel_identity = binding
         .excel_identity
         .map_or(JsonValue::Null, encode_excel_identity);
-    let content = encode(&object([
+    let mut entries: Vec<(String, JsonValue)> = vec![
         (
-            "schema_version",
+            "schema_version".to_owned(),
             unsigned(u64::from(CONTROL_SCHEMA_VERSION)),
         ),
-        ("request_id", string(binding.request_id.to_owned())),
-        ("task_id", unsigned(binding.task_id)),
-        ("session_id", unsigned(binding.session_id)),
         (
-            "helper_identity",
+            "request_id".to_owned(),
+            string(binding.request_id.to_owned()),
+        ),
+        ("task_id".to_owned(), unsigned(binding.task_id)),
+        ("session_id".to_owned(), unsigned(binding.session_id)),
+        (
+            "helper_identity".to_owned(),
             encode_helper_identity(binding.helper_identity),
         ),
-        ("excel_identity", excel_identity),
-        ("workbook_path", string(binding.workbook_path.to_owned())),
-        ("phase", string(phase.as_str())),
-        ("created_at_utc", unsigned(created_at_utc)),
-        ("deadline_utc", unsigned(binding.deadline_utc)),
-        ("result_summary", string("accepted")),
-    ])) + "\n";
+        ("excel_identity".to_owned(), excel_identity),
+        (
+            "workbook_path".to_owned(),
+            string(binding.workbook_path.to_owned()),
+        ),
+        ("phase".to_owned(), string(phase.as_str())),
+        ("created_at_utc".to_owned(), unsigned(created_at_utc)),
+        ("deadline_utc".to_owned(), unsigned(binding.deadline_utc)),
+        ("result_summary".to_owned(), string("accepted")),
+    ];
+    if let Some(save_receipt) = binding.save_receipt {
+        entries.push((
+            "save_receipt".to_owned(),
+            encode_validated_save_receipt(save_receipt),
+        ));
+    }
+    let content = encode(&object(entries)) + "\n";
     if content.len() > MAX_JOURNAL_CONTENT_BYTES {
         return Err(control_invalid(
             "Excel save helper journal content exceeds its bound",
         ));
     }
     Ok(content)
+}
+
+pub(super) fn encode_validated_save_receipt(receipt: &ValidatedSaveReceipt) -> JsonValue {
+    object([
+        ("receipt_id", string(receipt.receipt_id().to_owned())),
+        ("workbook_path", string(receipt.workbook_path().to_owned())),
+        (
+            "resolved_range",
+            encode_validated_save_range(receipt.resolved_range()),
+        ),
+        ("scalar_kind", string(receipt.scalar_kind())),
+        (
+            "scalar_readback_verified",
+            JsonValue::Bool(receipt.scalar_readback_verified()),
+        ),
+        (
+            "workbook_fingerprint_before",
+            string(receipt.workbook_fingerprint_before().to_owned()),
+        ),
+        (
+            "workbook_fingerprint_after",
+            string(receipt.workbook_fingerprint_after().to_owned()),
+        ),
+        (
+            "pre_file_sha256",
+            string(receipt.pre_file_sha256().to_owned()),
+        ),
+        (
+            "post_file_sha256",
+            string(receipt.post_file_sha256().to_owned()),
+        ),
+        ("shadow_id", string(receipt.shadow_id().to_owned())),
+        (
+            "shadow_file_sha256",
+            string(receipt.shadow_file_sha256().to_owned()),
+        ),
+        ("value2_sha256", string(receipt.value2_sha256().to_owned())),
+        (
+            "formula_sha256",
+            string(receipt.formula_sha256().to_owned()),
+        ),
+        ("saved_at_utc", unsigned(receipt.saved_at_utc())),
+    ])
+}
+
+fn encode_validated_save_range(range: &ValidatedSaveRange) -> JsonValue {
+    match range {
+        ValidatedSaveRange::A1 {
+            worksheet,
+            a1_address,
+            rows,
+            columns,
+            cell_count,
+        } => object([
+            ("kind", string("a1")),
+            ("worksheet", encode_validated_worksheet(worksheet)),
+            ("a1_address", string(a1_address.clone())),
+            ("rows", unsigned(u64::from(*rows))),
+            ("columns", unsigned(u64::from(*columns))),
+            ("cell_count", unsigned(u64::from(*cell_count))),
+        ]),
+        ValidatedSaveRange::NamedRange {
+            name,
+            scope,
+            a1_address,
+            rows,
+            columns,
+            cell_count,
+        } => object([
+            ("kind", string("named_range")),
+            ("name", string(name.clone())),
+            ("scope", encode_validated_scope(scope)),
+            ("a1_address", string(a1_address.clone())),
+            ("rows", unsigned(u64::from(*rows))),
+            ("columns", unsigned(u64::from(*columns))),
+            ("cell_count", unsigned(u64::from(*cell_count))),
+        ]),
+    }
+}
+
+fn encode_validated_worksheet(worksheet: &ValidatedWorksheet) -> JsonValue {
+    match worksheet {
+        ValidatedWorksheet::Name(name) => {
+            object([("kind", string("name")), ("value", string(name.clone()))])
+        }
+        ValidatedWorksheet::Ordinal(ordinal) => object([
+            ("kind", string("ordinal")),
+            ("value", unsigned(u64::from(*ordinal))),
+        ]),
+    }
+}
+
+fn encode_validated_scope(scope: &ValidatedNamedScope) -> JsonValue {
+    match scope {
+        ValidatedNamedScope::Workbook => object([("kind", string("workbook"))]),
+        ValidatedNamedScope::Worksheet(sheet) => object([
+            ("kind", string("worksheet")),
+            ("value", string(sheet.clone())),
+        ]),
+    }
 }
 
 pub(super) fn journal_io_error(

@@ -224,6 +224,18 @@
   request/timeout、write/Save/post-digest 失败与 receipt 不泄露正文或 shadow root。该卡
   仍不接 ControlSession、helper CLI/JSON/journal、rollback 或 production surface，也不
   启动真实 Excel。
+- **Excel save-helper receipt JSON and journal/response binding**（TASK-461 / ADR-0120）：
+  新增 doc-hidden exact receipt JSON encoder 与 request-bound validator。validator 绑定
+  envelope request id、workbook path、request selector/scalar、A1 worksheet name/ordinal、
+  named-range name/scope，重建 canonical `$A$1`/`$A$1:$B$2` 并解析地址反算 rows/columns/
+  cell_count，同时校验 7 个 fingerprint、shadow/pre equality、bounded names 与 helper
+  time。校验后保存单一 typed `ValidatedSaveReceipt`；`saved` journal 与 accepted
+  response 都由该 typed 源确定性渲染，response 通过 `assistant-ipc` `LocalControlPayload`
+  结构构造，测试锁定 exact 字段并把编码结果与 journal fixture 对齐；`DRIFT-461-1` 记录
+  与自拟 single-`JsonValue` 规则在 `handle_discipline` 禁词门禁下的收敛。其他
+  phase/control-closed response 不携带 receipt；失败在 phase/journal 前返回
+  `VerifyFailed`。本卡未接真实 `WindowsWritableWorkbookOpen`/executor/CLI shadow-root，
+  不启动真实 Excel，production surface 继续关闭。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

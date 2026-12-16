@@ -187,15 +187,19 @@ impl FakeScalarSaveExecutor {
 impl ScalarSaveExecutor for FakeScalarSaveExecutor {
     fn execute_scalar_save(
         &mut self,
+        request_id: &str,
         request: &ExecuteScalarSavePayload<'_>,
         excel_identity: &ExcelIdentity,
-    ) -> PlatformResult<()> {
+    ) -> PlatformResult<String> {
         self.state
             .lock()
             .map_err(|_| control_invalid("fake scalar-save state is poisoned"))?
             .requests
             .push((request.workbook_path.to_owned(), excel_identity.process_id));
-        Ok(())
+        Ok(super::receipt_test_support::valid_save_receipt_json(
+            request_id,
+            request.workbook_path,
+        ))
     }
 }
 
@@ -212,6 +216,7 @@ fn journal_binding<'a>(
         workbook_path,
         excel_identity: identity,
         deadline_utc: envelope.request_deadline_utc,
+        save_receipt: None,
     }
 }
 

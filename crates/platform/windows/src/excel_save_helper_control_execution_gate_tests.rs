@@ -9,9 +9,10 @@ struct FailingScalarSaveExecutor {
 impl ScalarSaveExecutor for FailingScalarSaveExecutor {
     fn execute_scalar_save(
         &mut self,
+        _request_id: &str,
         _request: &ExecuteScalarSavePayload<'_>,
         _excel_identity: &ExcelIdentity,
-    ) -> PlatformResult<()> {
+    ) -> PlatformResult<String> {
         Err(PlatformError::new(
             self.error_code,
             "injected scalar-save executor failure",
