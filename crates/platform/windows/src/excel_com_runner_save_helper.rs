@@ -26,12 +26,15 @@ mod scalar;
 
 #[path = "excel_com_runner_save_helper_scalar_save.rs"]
 mod scalar_save;
+#[path = "excel_com_runner_save_helper_scalar_save_backend.rs"]
+mod scalar_save_backend;
 
 pub use scalar::{ExcelSaveHelperScalar, ExcelSaveHelperScalarReadback};
 pub use scalar_save::{
     ExcelSaveHelperSaveRange, ExcelSaveHelperScalarSaveBackend, ExcelSaveHelperScalarSaveReceipt,
     ExcelSaveHelperScalarSaveRequest, execute_save_helper_scalar_save,
 };
+pub use scalar_save_backend::ExcelComRunnerSaveHelperScalarSaveBackend;
 
 /// Closed range selector accepted by the private save-helper runner bridge.
 #[doc(hidden)]
@@ -502,3 +505,7 @@ mod tests;
 #[cfg(test)]
 #[path = "excel_com_runner_save_helper_runner_tests.rs"]
 mod runner_tests;
+
+#[cfg(test)]
+#[path = "excel_com_runner_save_helper_scalar_save_backend_tests.rs"]
+mod scalar_save_backend_tests;

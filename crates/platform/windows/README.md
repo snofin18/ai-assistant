@@ -213,6 +213,17 @@
   invalid input、range mismatch、aggregate bound、readback/digest/shadow 错误均在副作用
   前或对应阶段 fail-closed，失败保留 shadow。该卡未接 `ControlSession`、helper binary、
   COM backend、receipt JSON/journal、rollback 或 production Tool surface。
+- **Excel save-helper COM runner scalar-save backend**（TASK-460 / ADR-0120）：
+  doc-hidden `ExcelComRunnerSaveHelperScalarSaveBackend` 将 TASK-459 的
+  `ExcelSaveHelperScalarSaveBackend` 完整映射到现有 worker commands：先验证请求与 owned
+  workbook handle 的 canonical path 一致及 ownership，再依次执行 range resolution、
+  metadata fingerprint、closed scalar write/readback、独立 Save 与 handle path 上的 stable
+  post-save digest；`ExcelComRunner::execute_save_helper_scalar_save_for_helper` 继续调用
+  TASK-459 orchestration，由调用方显式持有 shadow store。fake COM + 真实临时
+  workbook/shadow 测试覆盖成功顺序、path mismatch、stale/foreign handle、invalid
+  request/timeout、write/Save/post-digest 失败与 receipt 不泄露正文或 shadow root。该卡
+  仍不接 ControlSession、helper CLI/JSON/journal、rollback 或 production surface，也不
+  启动真实 Excel。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
