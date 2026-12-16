@@ -7,16 +7,14 @@
 //!
 //! Boundaries:
 //! - fake tests never start a process;
-//! - the real test starts only a hidden PowerShell/cmd/ping tree and never Excel.
+//! - the real test starts only the hidden project-owned sleeper tree and never Excel.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use assistant_platform_api::{
     ErrorCode, PlatformError, PlatformResult, RecoveryAction as PublicRecoveryAction, RecoveryMode,
@@ -32,29 +30,35 @@ use crate::excel_save_helper_recovery_runtime::{
 static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
 
 struct TestRoot {
+    parent_root: PathBuf,
     path: PathBuf,
 }
 
 impl TestRoot {
     fn new() -> PlatformResult<Self> {
         let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
+        let parent_root = std::env::temp_dir().join(format!(
             "assistant-task442-recovery-{}-{sequence}",
             std::process::id()
         ));
-        fs::create_dir(&path).map_err(|error| {
+        let path = parent_root.join("journals");
+        fs::create_dir_all(&path).map_err(|error| {
             PlatformError::new(
                 ErrorCode::Fatal,
                 format!("create recovery test root failed: {error}"),
             )
         })?;
-        Ok(Self { path })
+        Ok(Self { parent_root, path })
+    }
+
+    fn fixture_root(&self) -> &Path {
+        &self.parent_root
     }
 }
 
 impl Drop for TestRoot {
     fn drop(&mut self) {
-        if fs::remove_dir_all(&self.path).is_err() {
+        if fs::remove_dir_all(&self.parent_root).is_err() {
             // Test roots are best-effort cleanup after the assertion result is fixed.
         }
     }
@@ -619,219 +623,5 @@ fn test_recovery_parser_accepts_expired_journal_only_in_recovery_mode() {
 }
 
 #[cfg(windows)]
-#[test]
-fn test_recovery_provider_terminates_real_controlled_process_tree() -> PlatformResult<()> {
-    let root = TestRoot::new()?;
-    let mut controlled = ControlledProcess::spawn(&root.path)?;
-    let excel_identity = controlled.identity.clone();
-    let excel_process_id = excel_identity.process_id;
-    let child_process_id = controlled.child_process_id;
-    let missing_helper = fake_process_identity(999_999);
-    let files = family_files(
-        &root.path,
-        "controlled",
-        RecoveryPhase::Closing,
-        &missing_helper,
-        &excel_identity,
-    );
-    let journal_paths = files
-        .iter()
-        .map(|file| file.path.clone())
-        .collect::<Vec<_>>();
-    for file in &files {
-        let encoded = encode_recovery_journal_for_tests(&file.journal);
-        fs::write(&file.path, encoded.as_bytes()).map_err(|error| {
-            PlatformError::new(
-                ErrorCode::Fatal,
-                format!("write recovery journal failed: {error}"),
-            )
-        })?;
-    }
-    let request = request(&root.path, RecoveryMode::Startup, 10_000)?;
-    let receipt =
-        sweep_with_operations(&request, &WindowsRecoveryOperations, unix_time_seconds()?)?;
-    assert!(receipt.is_clean());
-    assert_eq!(receipt.terminated_process_tree_count(), 1);
-    assert!(journal_paths.iter().all(|path| !path.exists()));
-    controlled.reap(Duration::from_secs(5))?;
-    assert_process_gone(excel_process_id)?;
-    assert_process_gone(child_process_id)
-}
-
-struct ControlledProcess {
-    child: Option<Child>,
-    identity: ProcessIdentity,
-    child_process_id: u32,
-    child_pid_path: PathBuf,
-}
-
-impl ControlledProcess {
-    fn spawn(root: &Path) -> PlatformResult<Self> {
-        let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
-        let child_pid_path = root.with_extension(format!("controlled-child-{sequence}.pid"));
-        let script = r"
-$ErrorActionPreference = 'Stop'
-$child = Start-Process -FilePath cmd.exe -ArgumentList @('/D','/Q','/C','ping.exe -n 60 127.0.0.1 >nul') -PassThru -WindowStyle Hidden
-[IO.File]::WriteAllText($env:ASSISTANT_CONTROLLED_CHILD_PID_FILE, [string]$child.Id)
-Wait-Process -Id $child.Id
-";
-        let mut child = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("ASSISTANT_CONTROLLED_CHILD_PID_FILE", &child_pid_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| {
-                PlatformError::new(
-                    ErrorCode::Fatal,
-                    format!("spawn controlled process tree failed: {error}"),
-                )
-            })?;
-        let process_id = child.id();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let identity = process_identity(process_id)?.map(|identity| ProcessIdentity {
-                process_id: identity.process_id,
-                start_time_100ns: identity.start_time_100ns,
-                executable_path: identity.executable_path,
-            });
-            if let Some(identity) = identity {
-                let child_process_id = read_child_process_id(&child_pid_path)?;
-                return Ok(Self {
-                    child: Some(child),
-                    identity,
-                    child_process_id,
-                    child_pid_path,
-                });
-            }
-            if Instant::now() >= deadline {
-                if let Err(error) = terminate_controlled_tree(&mut child, process_id) {
-                    return Err(PlatformError::new(
-                        ErrorCode::Fatal,
-                        format!("controlled process cleanup also failed: {error}"),
-                    ));
-                }
-                return Err(PlatformError::new(
-                    ErrorCode::TargetUnresponsive,
-                    "controlled process identity was not observable",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn reap(&mut self, timeout: Duration) -> PlatformResult<()> {
-        let Some(child) = self.child.as_mut() else {
-            return Ok(());
-        };
-        let deadline = Instant::now() + timeout;
-        loop {
-            if child
-                .try_wait()
-                .map_err(|error| {
-                    PlatformError::new(
-                        ErrorCode::Fatal,
-                        format!("poll controlled process failed: {error}"),
-                    )
-                })?
-                .is_some()
-            {
-                self.child.take();
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                return Err(PlatformError::new(
-                    ErrorCode::TargetUnresponsive,
-                    "controlled process was not reaped",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-impl Drop for ControlledProcess {
-    fn drop(&mut self) {
-        let Some(child) = self.child.as_mut() else {
-            return;
-        };
-        if terminate_controlled_tree(child, self.identity.process_id).is_err() {
-            // The test result is already determined; no safe retry remains.
-        }
-        if fs::remove_file(&self.child_pid_path).is_err() {
-            // The test root cleanup removes the remaining fixture.
-        }
-    }
-}
-
-fn terminate_controlled_tree(child: &mut Child, process_id: u32) -> PlatformResult<()> {
-    let status = Command::new("taskkill.exe")
-        .args(["/PID", &process_id.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|error| {
-            PlatformError::new(
-                ErrorCode::Fatal,
-                format!("start controlled process-tree cleanup failed: {error}"),
-            )
-        })?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if child
-            .try_wait()
-            .map_err(|error| {
-                PlatformError::new(
-                    ErrorCode::Fatal,
-                    format!("poll controlled process cleanup failed: {error}"),
-                )
-            })?
-            .is_some()
-        {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(PlatformError::new(
-                ErrorCode::TargetUnresponsive,
-                format!("controlled process-tree cleanup did not reap root: taskkill={status}"),
-            ));
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn read_child_process_id(path: &Path) -> PlatformResult<u32> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Ok(text) = fs::read_to_string(path)
-            && let Ok(process_id) = text.trim().parse::<u32>()
-        {
-            return Ok(process_id);
-        }
-        if Instant::now() >= deadline {
-            return Err(PlatformError::new(
-                ErrorCode::TargetUnresponsive,
-                "controlled child pid was not observable",
-            ));
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if process_identity(process_id)?.is_none() {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(PlatformError::new(
-                ErrorCode::TargetUnresponsive,
-                format!("controlled process remained live: {process_id}"),
-            ));
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
+#[path = "excel_save_helper_recovery_provider_controlled_process_tests.rs"]
+mod controlled_process_tests;

@@ -7,6 +7,7 @@
 #![cfg(windows)]
 
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +18,7 @@ use assistant_ipc::{
     LocalControlRequest, LocalControlResponse, NamedPipeTransport, Transport, WireMessage,
     client_handshake, generate_session_id, local_control_excel_save_helper_capability,
 };
-use assistant_platform_api::PlatformResult;
+use assistant_platform_api::{PlatformError, PlatformResult};
 
 #[allow(dead_code)]
 #[path = "../src/cdp/json.rs"]
@@ -37,7 +38,11 @@ use supervisor::{
 };
 
 const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
+const SLEEPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-test-sleeper");
 const TOKEN_ENVIRONMENT: &str = "TASK425_HELPER_TOKEN";
+const SLEEPER_SLEEP_MS_ENVIRONMENT: &str = "ASSISTANT_SLEEP_MS";
+const SLEEPER_CHILD_PID_FILE_ENVIRONMENT: &str = "ASSISTANT_CONTROLLED_CHILD_PID_FILE";
+const SLEEPER_SLEEP_MILLIS: &str = "60000";
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 static NEXT_JOURNAL_ROOT: AtomicU64 = AtomicU64::new(1);
 
@@ -48,74 +53,47 @@ struct TestJournalRoot {
 struct ControlledProcess {
     child: Option<Child>,
     identity: ProcessIdentity,
-    descendant_process_id: u32,
+    descendant_identity: ProcessIdentity,
 }
 
 impl ControlledProcess {
     fn spawn(root: &Path) -> PlatformResult<Self> {
         let child_pid_path = root.join("controlled-child.pid");
-        let script = r"
-$ErrorActionPreference = 'Stop'
-$child = Start-Process -FilePath cmd.exe -ArgumentList @('/D','/Q','/C','ping.exe -n 60 127.0.0.1 >nul') -PassThru -WindowStyle Hidden
-[IO.File]::WriteAllText($env:ASSISTANT_CONTROLLED_CHILD_PID_FILE, [string]$child.Id)
-Wait-Process -Id $child.Id
-";
-        let mut child = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("ASSISTANT_CONTROLLED_CHILD_PID_FILE", &child_pid_path)
+        let mut command = Command::new(SLEEPER_BINARY);
+        command
+            .env(SLEEPER_SLEEP_MS_ENVIRONMENT, SLEEPER_SLEEP_MILLIS)
+            .env(SLEEPER_CHILD_PID_FILE_ENVIRONMENT, &child_pid_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| {
-                supervisor::supervisor_io_error("spawn controlled process", 0, &error)
-            })?;
+            .stderr(Stdio::null());
+        command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+        let mut child = command.spawn().map_err(|error| {
+            supervisor::supervisor_io_error("spawn controlled process", 0, &error)
+        })?;
         let process_id = child.id();
         let deadline = Instant::now() + IDENTITY_TIMEOUT;
-        loop {
-            match probe_process_identity(process_id) {
-                Ok(Some(identity)) => {
-                    let descendant_process_id = match read_controlled_child_pid(&child_pid_path) {
-                        Ok(process_id) => process_id,
-                        Err(error) => {
-                            if let Err(cleanup_error) =
-                                terminate_controlled_process(&mut child, process_id)
-                            {
-                                return Err(supervisor::supervisor_invalid(format!(
-                                    "{error}; controlled-tree cleanup also failed: {cleanup_error}"
-                                )));
-                            }
-                            return Err(error);
-                        }
-                    };
-                    return Ok(Self {
-                        child: Some(child),
-                        identity,
-                        descendant_process_id,
-                    });
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    if let Err(cleanup_error) = terminate_controlled_process(&mut child, process_id)
-                    {
-                        return Err(supervisor::supervisor_invalid(format!(
-                            "{error}; controlled-process cleanup also failed: {cleanup_error}"
-                        )));
-                    }
-                    return Err(error);
-                }
-            }
-            if Instant::now() >= deadline {
-                if let Err(cleanup_error) = terminate_controlled_process(&mut child, process_id) {
-                    return Err(supervisor::supervisor_invalid(format!(
-                        "controlled process identity deadline expired; cleanup also failed: {cleanup_error}"
-                    )));
-                }
-                return Err(supervisor::supervisor_invalid(
-                    "controlled process identity was not observable before its deadline",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
+        let mut descendant_identity = None;
+        let setup = wait_for_controlled_identity(process_id, deadline).and_then(|identity| {
+            let process_id = read_controlled_child_pid(&child_pid_path, deadline)?;
+            let child_identity = probe_process_identity(process_id)?.ok_or_else(|| {
+                supervisor::supervisor_invalid("controlled child identity was not observable")
+            })?;
+            descendant_identity = Some(child_identity.clone());
+            Ok((identity, child_identity))
+        });
+        match setup {
+            Ok((identity, descendant_identity)) => Ok(Self {
+                child: Some(child),
+                identity,
+                descendant_identity,
+            }),
+            Err(error) => Err(cleanup_spawn_failure(
+                &mut child,
+                process_id,
+                descendant_identity.as_ref(),
+                Instant::now() + IDENTITY_TIMEOUT,
+                error,
+            )),
         }
     }
 
@@ -167,14 +145,50 @@ Wait-Process -Id $child.Id
             .child
             .as_mut()
             .ok_or_else(|| supervisor::supervisor_invalid("controlled process already reaped"))?;
-        let status = terminate_controlled_process(child, self.identity.process_id)?;
+        let deadline = Instant::now() + IDENTITY_TIMEOUT;
+        let status = terminate_controlled_process(child, self.identity.process_id, deadline)?;
         self.child.take();
         Ok(status)
     }
 }
 
-fn read_controlled_child_pid(path: &Path) -> PlatformResult<u32> {
-    let deadline = Instant::now() + IDENTITY_TIMEOUT;
+fn wait_for_controlled_identity(
+    process_id: u32,
+    deadline: Instant,
+) -> PlatformResult<ProcessIdentity> {
+    loop {
+        if let Some(identity) = probe_process_identity(process_id)? {
+            return Ok(identity);
+        }
+        if Instant::now() >= deadline {
+            return Err(supervisor::supervisor_invalid(
+                "controlled process identity was not observable before its deadline",
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn cleanup_spawn_failure(
+    child: &mut Child,
+    process_id: u32,
+    descendant_identity: Option<&ProcessIdentity>,
+    deadline: Instant,
+    error: PlatformError,
+) -> PlatformError {
+    let root_result = terminate_controlled_process(child, process_id, deadline);
+    let descendant_result = descendant_identity.map_or(Ok(()), |identity| {
+        terminate_controlled_identity(identity, deadline)
+    });
+    match (root_result, descendant_result) {
+        (Ok(_), Ok(())) => error,
+        (root_result, descendant_result) => supervisor::supervisor_invalid(format!(
+            "{error}; cleanup failures: root={root_result:?}, descendant={descendant_result:?}"
+        )),
+    }
+}
+
+fn read_controlled_child_pid(path: &Path, deadline: Instant) -> PlatformResult<u32> {
     loop {
         if let Ok(text) = fs::read_to_string(path) {
             let text = text.trim();
@@ -197,49 +211,101 @@ fn read_controlled_child_pid(path: &Path) -> PlatformResult<u32> {
 
 impl Drop for ControlledProcess {
     fn drop(&mut self) {
-        let Some(child) = self.child.as_mut() else {
-            return;
-        };
-        if terminate_controlled_process(child, self.identity.process_id).is_err() {
-            // Test cleanup remains best effort after assertions complete.
+        let deadline = Instant::now() + IDENTITY_TIMEOUT;
+        let root_running = self
+            .child
+            .as_mut()
+            .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))));
+        if root_running
+            && let Some(child) = self.child.as_mut()
+            && terminate_controlled_process(child, self.identity.process_id, deadline).is_err()
+        {
+            // The known descendant identity below still provides a cleanup fallback.
+        }
+        if let Some(child) = self.child.take() {
+            drop(child);
+        }
+        if Instant::now() < deadline
+            && terminate_controlled_identity(&self.descendant_identity, deadline).is_err()
+        {
+            // Tests also assert both PIDs disappear.
         }
     }
 }
 
-fn terminate_controlled_process(child: &mut Child, process_id: u32) -> PlatformResult<ExitStatus> {
-    if let Some(status) = child.try_wait().map_err(|error| {
-        supervisor::supervisor_io_error(
-            "poll controlled process before termination",
-            process_id,
-            &error,
-        )
-    })? {
-        return Ok(status);
+fn terminate_controlled_identity(
+    identity: &ProcessIdentity,
+    deadline: Instant,
+) -> PlatformResult<()> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(supervisor::supervisor_invalid(
+            "controlled process cleanup deadline expired",
+        ));
     }
-    let taskkill_status = Command::new("taskkill.exe")
-        .args(["/PID", &process_id.to_string(), "/T", "/F"])
+    let timeout_millis = u64::try_from(remaining.as_millis())
+        .unwrap_or(u64::MAX)
+        .clamp(1, 5_000);
+    let status = Command::new(SLEEPER_BINARY)
+        .arg("--terminate")
+        .arg(identity.process_id.to_string())
+        .arg(identity.start_time_100ns.to_string())
+        .arg(timeout_millis.to_string())
+        .arg(&identity.executable_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map_err(|error| {
             supervisor::supervisor_io_error(
-                "start controlled process-tree termination",
-                process_id,
+                "start identity-matched sleeper termination",
+                identity.process_id,
                 &error,
             )
         })?;
-    let deadline = Instant::now() + IDENTITY_TIMEOUT;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(supervisor::supervisor_invalid(format!(
+            "identity-matched sleeper termination failed for pid {}: {status}",
+            identity.process_id
+        )))
+    }
+}
+
+fn terminate_controlled_process(
+    child: &mut Child,
+    process_id: u32,
+    deadline: Instant,
+) -> PlatformResult<ExitStatus> {
+    if let Ok(Some(status)) = child.try_wait() {
+        return Ok(status);
+    }
+    let taskkill_result = Command::new("taskkill.exe")
+        .args(["/PID", &process_id.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let taskkill_succeeded = matches!(&taskkill_result, Ok(status) if status.success());
+    if !taskkill_succeeded && child.kill().is_err() {
+        // The child may already have exited; the bounded poll below still reaps it.
+    }
     loop {
-        if let Some(status) = child.try_wait().map_err(|error| {
-            supervisor::supervisor_io_error("reap controlled process tree", process_id, &error)
-        })? {
+        if let Ok(Some(status)) = child.try_wait() {
             return Ok(status);
         }
         if Instant::now() >= deadline {
-            return Err(supervisor::supervisor_invalid(format!(
-                "controlled process-tree reap exceeded its deadline; taskkill={taskkill_status}"
-            )));
+            return Err(match taskkill_result {
+                Ok(status) => supervisor::supervisor_invalid(format!(
+                    "controlled process-tree reap exceeded its deadline; taskkill={status}"
+                )),
+                Err(error) => supervisor::supervisor_io_error(
+                    "start controlled process-tree termination",
+                    process_id,
+                    &error,
+                ),
+            });
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -447,14 +513,27 @@ fn journal_file_names(root: &Path) -> PlatformResult<Vec<String>> {
 }
 
 fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
-    let deadline = Instant::now() + IDENTITY_TIMEOUT;
+    wait_for_controlled_processes_gone(&[process_id], Instant::now() + IDENTITY_TIMEOUT)
+}
+
+fn wait_for_controlled_processes_gone(
+    process_ids: &[u32],
+    deadline: Instant,
+) -> PlatformResult<()> {
     loop {
-        if probe_process_identity(process_id)?.is_none() {
+        let mut all_gone = true;
+        for process_id in process_ids {
+            if probe_process_identity(*process_id)?.is_some() {
+                all_gone = false;
+                break;
+            }
+        }
+        if all_gone {
             return Ok(());
         }
         if Instant::now() >= deadline {
             return Err(supervisor::supervisor_invalid(format!(
-                "helper process remained live after cleanup: {process_id}"
+                "controlled processes remained live after cleanup: {process_ids:?}"
             )));
         }
         thread::sleep(Duration::from_millis(20));
@@ -629,7 +708,7 @@ fn test_recovery_termination_executes_only_identity_matched_process() -> Platfor
     let root = TestJournalRoot::new()?;
     let mut process = ControlledProcess::spawn(&root.path)?;
     let process_id = process.identity.process_id;
-    let descendant_process_id = process.descendant_process_id;
+    let descendant_process_id = process.descendant_identity.process_id;
     terminate_recovery_excel(
         &process.identity,
         RecoveryProcessState::Missing,
@@ -649,7 +728,7 @@ fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> Platfor
     let root = TestJournalRoot::new()?;
     let mut process = ControlledProcess::spawn(&root.path)?;
     let process_id = process.identity.process_id;
-    let descendant_process_id = process.descendant_process_id;
+    let descendant_process_id = process.descendant_identity.process_id;
     let mut stale_identity = process.identity.clone();
     stale_identity.start_time_100ns = stale_identity.start_time_100ns.saturating_add(1);
 
@@ -688,6 +767,33 @@ fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> Platfor
         "controlled process cleanup unexpectedly reported a clean exit"
     );
     assert_process_gone(process_id)?;
+    assert_process_gone(descendant_process_id)
+}
+
+#[test]
+fn test_controlled_process_drop_terminates_descendant_after_root_exit() -> PlatformResult<()> {
+    let root = TestJournalRoot::new()?;
+    let mut process = ControlledProcess::spawn(&root.path)?;
+    let root_process_id = process.identity.process_id;
+    let descendant_process_id = process.descendant_identity.process_id;
+    let root_child = process
+        .child
+        .as_mut()
+        .ok_or_else(|| supervisor::supervisor_invalid("controlled root handle missing"))?;
+    root_child.kill().map_err(|error| {
+        supervisor::supervisor_io_error("kill controlled sleeper root", root_process_id, &error)
+    })?;
+    let status = root_child.wait().map_err(|error| {
+        supervisor::supervisor_io_error("reap controlled sleeper root", root_process_id, &error)
+    })?;
+    assert!(!status.success());
+    if let Some(root_child) = process.child.take() {
+        drop(root_child);
+    }
+    assert_process_gone(root_process_id)?;
+    assert!(probe_process_identity(descendant_process_id)?.is_some());
+
+    drop(process);
     assert_process_gone(descendant_process_id)
 }
 

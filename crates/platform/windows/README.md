@@ -257,6 +257,15 @@
   time and executable path from the same .NET `Process` object. TASK-438 extends the
   verified termination to the whole process tree with `taskkill /T /F` and verifies both
   root and known descendant convergence. Production supervisor wiring remains follow-up work.
+- **Windows process-tree fixtures use a project-owned sleeper** (TASK-462): the
+  recovery-provider, watchdog, and supervisor-binary tests launch the test-only
+  `assistant-test-sleeper` binary, which spawns one direct child copy of itself, keeps
+  the root alive while the child sleeps, publishes the child PID when requested, and
+  fails explicitly without a GUI, shell, network, or user input. Descendant detection
+  matches only that project image; no external sleep tool or PowerShell/cmd wrapper is
+  involved. Each fixture's `Drop` terminates the verified tree and waits for root and
+  descendant PIDs to disappear. This is test-only infrastructure; production watchdog,
+  recovery, public APIs, dependencies, and schemas are unchanged.
 - **Excel save-helper phase identity is now a single test-only schema** (TASK-427 /
   ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
   every phase. `excel_identity` may be `null` only for `starting/open`; it must be

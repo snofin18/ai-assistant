@@ -286,56 +286,388 @@ fn test_watchdog_thread_reap_deadline_is_bounded() {
 }
 
 #[cfg(windows)]
+const SLEEPER_BINARY_NAME: &str = "assistant-test-sleeper.exe";
+#[cfg(windows)]
+const SLEEPER_SLEEP_MILLIS: &str = "60000";
+
+#[cfg(windows)]
+fn sleeper_binary_path() -> PlatformResult<std::path::PathBuf> {
+    if let Some(path) = option_env!("CARGO_BIN_EXE_assistant-test-sleeper") {
+        let candidate = std::path::PathBuf::from(path);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    let current = std::env::current_exe()
+        .map_err(|error| PlatformError::new(ErrorCode::Fatal, error.to_string()))?;
+    find_sleeper_binary_near(&current).ok_or_else(|| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!(
+                "watchdog test sleeper binary is missing near current test executable: {}",
+                current.display()
+            ),
+        )
+    })
+}
+
+#[cfg(windows)]
+fn find_sleeper_binary_near(current: &std::path::Path) -> Option<std::path::PathBuf> {
+    const MAX_SEARCHED_ANCESTORS: usize = 6;
+    const MAX_SEARCHED_ARTIFACT_DIRS: usize = 64;
+
+    let mut search_directory = current.parent();
+    for _ in 0..MAX_SEARCHED_ANCESTORS {
+        let directory = search_directory?;
+        for candidate in [
+            directory.join(SLEEPER_BINARY_NAME),
+            directory.join("deps").join(SLEEPER_BINARY_NAME),
+            directory.join("out").join(SLEEPER_BINARY_NAME),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let artifact_root = directory.join("build").join("assistant-platform-windows");
+        if let Ok(entries) = std::fs::read_dir(artifact_root) {
+            for entry in entries.flatten().take(MAX_SEARCHED_ARTIFACT_DIRS) {
+                let artifact_directory = entry.path();
+                for candidate in [
+                    artifact_directory.join("out").join(SLEEPER_BINARY_NAME),
+                    artifact_directory.join(SLEEPER_BINARY_NAME),
+                ] {
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        search_directory = directory.parent();
+    }
+    None
+}
+
+#[cfg(windows)]
+#[test]
+fn test_watchdog_sleeper_discovery_finds_package_artifact_layout() -> PlatformResult<()> {
+    let root = std::env::temp_dir().join(format!(
+        "assistant-task462-watchdog-layout-{}",
+        std::process::id()
+    ));
+    let artifact_root = root.join("build").join("assistant-platform-windows");
+    let sleeper_out = artifact_root.join("sleeper-hash").join("out");
+    let test_out = artifact_root.join("test-hash").join("out");
+    let missing_test_out = root
+        .join("missing")
+        .join("a")
+        .join("b")
+        .join("c")
+        .join("d")
+        .join("e");
+    std::fs::create_dir_all(&sleeper_out).map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("create sleeper discovery fixture failed: {error}"),
+        )
+    })?;
+    std::fs::create_dir_all(&test_out).map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("create test discovery fixture failed: {error}"),
+        )
+    })?;
+    std::fs::create_dir_all(&missing_test_out).map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("create missing discovery fixture failed: {error}"),
+        )
+    })?;
+    let expected = sleeper_out.join(SLEEPER_BINARY_NAME);
+    std::fs::write(&expected, b"fixture").map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("write sleeper discovery fixture failed: {error}"),
+        )
+    })?;
+    let test_executable = test_out.join("assistant_platform_windows-hash.exe");
+    let missing_test_executable = missing_test_out.join("assistant_platform_windows-hash.exe");
+    let discovered = find_sleeper_binary_near(&test_executable);
+    let missing = find_sleeper_binary_near(&missing_test_executable);
+    std::fs::remove_dir_all(&root).map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("remove sleeper discovery fixture failed: {error}"),
+        )
+    })?;
+    assert_eq!(discovered, Some(expected));
+    assert_eq!(missing, None);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn wait_until_process_gone(process_id: u32, deadline: std::time::Instant) -> bool {
+    loop {
+        if matches!(process_identity(process_id), Ok(None)) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn wait_until_processes_gone(process_ids: &[u32], deadline: std::time::Instant) -> bool {
+    process_ids
+        .iter()
+        .all(|process_id| wait_until_process_gone(*process_id, deadline))
+}
+
+#[cfg(windows)]
+fn wait_for_child_exit(child: &mut std::process::Child, deadline: std::time::Instant) -> bool {
+    loop {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn kill_and_reap_child(child: &mut std::process::Child, deadline: std::time::Instant) -> bool {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return true;
+    }
+    if child.kill().is_err() {
+        // The child may already be exiting; the bounded poll below still reaps it.
+    }
+    wait_for_child_exit(child, deadline)
+}
+
+#[cfg(windows)]
+fn wait_for_owned_identity(
+    process_id: u32,
+    deadline: std::time::Instant,
+) -> PlatformResult<ExcelOwnedProcessIdentity> {
+    loop {
+        if let Some(observed) = process_identity(process_id)? {
+            let image_matches = std::path::Path::new(&observed.executable_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(SLEEPER_BINARY_NAME));
+            if !image_matches {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    "controlled process image does not match the project sleeper",
+                ));
+            }
+            return ExcelOwnedProcessIdentity::new(
+                observed.process_id,
+                observed.start_time_100ns,
+                observed.executable_path,
+            );
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(PlatformError::new(
+                ErrorCode::TargetUnresponsive,
+                format!("controlled sleeper process was not observable: {process_id}"),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn terminate_owned_process_tree(
+    identity: &ExcelOwnedProcessIdentity,
+    deadline: std::time::Instant,
+) -> PlatformResult<()> {
+    if process_identity(identity.process_id())?.is_none() {
+        return Ok(());
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(PlatformError::new(
+            ErrorCode::TargetUnresponsive,
+            "controlled process cleanup deadline expired",
+        ));
+    }
+    let mut backend = super::super::process_watchdog_windows::WindowsProcessTreeBackend::new();
+    let report = backend.terminate_verified_tree(identity, remaining)?;
+    if !report.converged() {
+        return Err(PlatformError::new(
+            ErrorCode::TargetUnresponsive,
+            "controlled process tree did not converge before cleanup deadline",
+        ));
+    }
+    if process_identity(identity.process_id())?.is_some() {
+        return Err(PlatformError::new(
+            ErrorCode::Fatal,
+            "controlled process identity drifted before cleanup",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn taskkill_controlled_tree(process_id: u32) -> PlatformResult<()> {
+    if process_identity(process_id)?.is_none() {
+        return Ok(());
+    }
+    let status = std::process::Command::new("taskkill.exe")
+        .args(["/PID", &process_id.to_string(), "/T", "/F"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|error| PlatformError::new(ErrorCode::Fatal, error.to_string()))?;
+    if !status.success() && process_identity(process_id)?.is_some() {
+        return Err(PlatformError::new(
+            ErrorCode::Fatal,
+            format!("controlled process tree termination failed for {process_id}: {status}"),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn record_cleanup_error(first_error: &mut Option<PlatformError>, result: PlatformResult<()>) {
+    if let Err(error) = result
+        && first_error.is_none()
+    {
+        *first_error = Some(error);
+    }
+}
+
+#[cfg(windows)]
+fn cleanup_controlled_processes(
+    child: &mut Option<std::process::Child>,
+    root_identity: Option<&ExcelOwnedProcessIdentity>,
+    descendant_identity: Option<&ExcelOwnedProcessIdentity>,
+    root_process_id: u32,
+    deadline: std::time::Instant,
+) -> PlatformResult<()> {
+    let mut first_error = None;
+    if let Some(identity) = root_identity {
+        record_cleanup_error(
+            &mut first_error,
+            terminate_owned_process_tree(identity, deadline),
+        );
+    } else {
+        record_cleanup_error(&mut first_error, taskkill_controlled_tree(root_process_id));
+    }
+    if let Some(identity) = descendant_identity {
+        record_cleanup_error(
+            &mut first_error,
+            terminate_owned_process_tree(identity, deadline),
+        );
+    }
+    if let Some(mut handle) = child.take() {
+        if !kill_and_reap_child(&mut handle, deadline) {
+            record_cleanup_error(
+                &mut first_error,
+                Err(PlatformError::new(
+                    ErrorCode::TargetUnresponsive,
+                    "controlled sleeper root was not reaped before cleanup deadline",
+                )),
+            );
+        }
+        drop(handle);
+    }
+    let mut process_ids = vec![root_process_id];
+    if let Some(identity) = descendant_identity {
+        process_ids.push(identity.process_id());
+    }
+    if !wait_until_processes_gone(&process_ids, deadline) {
+        record_cleanup_error(
+            &mut first_error,
+            Err(PlatformError::new(
+                ErrorCode::TargetUnresponsive,
+                format!("controlled process ids remained live: {process_ids:?}"),
+            )),
+        );
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+#[cfg(windows)]
 struct ControlledChildTree {
     child: Option<std::process::Child>,
     identity: ExcelOwnedProcessIdentity,
+    descendant_identity: Option<ExcelOwnedProcessIdentity>,
 }
 
 #[cfg(windows)]
 impl ControlledChildTree {
-    fn spawn() -> Self {
+    fn spawn() -> PlatformResult<Self> {
         use std::os::windows::process::CommandExt;
         use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-        // cmd.exe remains alive while ping.exe runs as its direct child. This
-        // avoids the launch race in PowerShell Start-Process without changing
-        // the process-tree semantics under test.
-        let mut command = std::process::Command::new("cmd.exe");
-        command.args(["/D", "/Q", "/C", "ping.exe -n 60 127.0.0.1 >nul"]);
+        // The project-owned sleeper remains alive while its direct child runs,
+        // preserving real parent/child semantics without any external tool.
+        let mut command = std::process::Command::new(sleeper_binary_path()?);
+        command.env("ASSISTANT_SLEEP_MS", SLEEPER_SLEEP_MILLIS);
+        command.stdin(std::process::Stdio::null());
         command.stdout(std::process::Stdio::null());
         command.stderr(std::process::Stdio::null());
         command.creation_flags(CREATE_NO_WINDOW.0);
-        let child = command.spawn().expect("spawn hidden process tree");
+        let child = command
+            .spawn()
+            .map_err(|error| PlatformError::new(ErrorCode::Fatal, error.to_string()))?;
         let process_id = child.id();
-        let observed = process_identity(process_id)
-            .expect("capture child identity")
-            .expect("child is live");
-        let identity = ExcelOwnedProcessIdentity::new(
-            observed.process_id,
-            observed.start_time_100ns,
-            observed.executable_path,
-        )
-        .expect("owned test identity");
-        Self {
+        let mut child = Some(child);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let identity = match wait_for_owned_identity(process_id, deadline) {
+            Ok(identity) => identity,
+            Err(error) => {
+                let cleanup =
+                    cleanup_controlled_processes(&mut child, None, None, process_id, deadline);
+                return Err(match cleanup {
+                    Ok(()) => error,
+                    Err(cleanup_error) => PlatformError::new(
+                        ErrorCode::Fatal,
+                        format!("{error}; controlled-process cleanup also failed: {cleanup_error}"),
+                    ),
+                });
+            }
+        };
+        let Some(child) = child.take() else {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "controlled sleeper child handle unexpectedly disappeared",
+            ));
+        };
+        Ok(Self {
             child: Some(child),
             identity,
-        }
+            descendant_identity: None,
+        })
     }
 
-    fn wait_for_descendant(&self) {
+    fn wait_for_descendant(&mut self) -> PlatformResult<()> {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let entries = process_tree_snapshot().expect("process snapshot");
-            if entries.iter().any(|entry| {
-                entry.parent_process_id == self.identity.process_id()
-                    && entry.process_name.eq_ignore_ascii_case("PING.EXE")
-            }) {
-                return;
+            let entries = process_tree_snapshot()?;
+            let descendant_process_id = entries.iter().find_map(|entry| {
+                (entry.parent_process_id == self.identity.process_id()
+                    && entry.process_name.eq_ignore_ascii_case(SLEEPER_BINARY_NAME))
+                .then_some(entry.process_id)
+            });
+            if let Some(descendant_process_id) = descendant_process_id {
+                let descendant_identity = wait_for_owned_identity(descendant_process_id, deadline)?;
+                self.descendant_identity = Some(descendant_identity);
+                return Ok(());
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "controlled child tree did not produce a descendant"
-            );
+            if std::time::Instant::now() >= deadline {
+                return Err(PlatformError::new(
+                    ErrorCode::TargetUnresponsive,
+                    "controlled child tree did not produce a descendant",
+                ));
+            }
             std::thread::sleep(Duration::from_millis(25));
         }
     }
@@ -344,10 +676,17 @@ impl ControlledChildTree {
 #[cfg(windows)]
 impl Drop for ControlledChildTree {
     fn drop(&mut self) {
-        let mut backend = super::super::process_watchdog_windows::WindowsProcessTreeBackend::new();
-        let _cleanup = backend.terminate_verified_tree(&self.identity, Duration::from_secs(5));
-        if let Some(mut child) = self.child.take() {
-            let _status = child.wait();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        if cleanup_controlled_processes(
+            &mut self.child,
+            Some(&self.identity),
+            self.descendant_identity.as_ref(),
+            self.identity.process_id(),
+            deadline,
+        )
+        .is_err()
+        {
+            // Tests also assert the target PIDs disappear.
         }
     }
 }
@@ -382,9 +721,9 @@ fn test_windows_watchdog_refuses_stale_root_identity_without_killing() {
 
 #[cfg(windows)]
 #[test]
-fn test_windows_watchdog_terminates_and_reaps_controlled_process_tree() {
-    let mut tree = ControlledChildTree::spawn();
-    tree.wait_for_descendant();
+fn test_windows_watchdog_terminates_and_reaps_controlled_process_tree() -> PlatformResult<()> {
+    let mut tree = ControlledChildTree::spawn()?;
+    tree.wait_for_descendant()?;
     let mut backend = super::super::process_watchdog_windows::WindowsProcessTreeBackend::new();
     let report = backend
         .terminate_verified_tree(&tree.identity, Duration::from_secs(10))
@@ -393,25 +732,31 @@ fn test_windows_watchdog_terminates_and_reaps_controlled_process_tree() {
     assert!(report.termination_attempted());
     assert!(report.terminated_process_count() >= 2);
     assert!(report.converged());
-    let status = tree
-        .child
-        .take()
-        .expect("controlled child")
-        .wait()
-        .expect("reap controlled child");
-    assert!(!status.success());
+    let descendant_process_id = tree
+        .descendant_identity
+        .as_ref()
+        .expect("captured descendant")
+        .process_id();
+    let mut child = tree.child.take().expect("controlled child");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    assert!(wait_for_child_exit(&mut child, deadline));
+    drop(child);
     assert!(
-        process_identity(tree.identity.process_id())
-            .expect("query root")
-            .is_none()
+        wait_until_process_gone(tree.identity.process_id(), deadline),
+        "root process remained live"
     );
+    assert!(
+        wait_until_process_gone(descendant_process_id, deadline),
+        "descendant process remained live"
+    );
+    Ok(())
 }
 
 #[cfg(windows)]
 #[test]
-fn test_windows_watchdog_detects_descendant_after_root_exit() {
-    let mut tree = ControlledChildTree::spawn();
-    tree.wait_for_descendant();
+fn test_windows_watchdog_detects_descendant_after_root_exit() -> PlatformResult<()> {
+    let mut tree = ControlledChildTree::spawn()?;
+    tree.wait_for_descendant()?;
     let mut backend = super::super::process_watchdog_windows::WindowsProcessTreeBackend::new();
     backend
         .capture_verified_tree(&tree.identity, Duration::from_secs(1))
@@ -419,7 +764,8 @@ fn test_windows_watchdog_detects_descendant_after_root_exit() {
 
     let mut root = tree.child.take().expect("controlled root");
     root.kill().expect("kill root only");
-    let _status = root.wait().expect("reap root");
+    assert!(!root.wait().expect("reap root").success());
+    drop(root);
 
     let exited = backend
         .wait_for_identity_exit(&tree.identity, Duration::from_millis(50))
@@ -435,4 +781,51 @@ fn test_windows_watchdog_detects_descendant_after_root_exit() {
     assert!(report.termination_attempted());
     assert!(report.terminated_process_count() >= 1);
     assert!(report.converged());
+    let descendant_process_id = tree
+        .descendant_identity
+        .as_ref()
+        .expect("captured descendant")
+        .process_id();
+    assert!(
+        wait_until_process_gone(
+            descendant_process_id,
+            std::time::Instant::now() + Duration::from_secs(5)
+        ),
+        "descendant process remained live after root-exit termination"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_watchdog_drop_reaps_descendant_after_root_exit() -> PlatformResult<()> {
+    let mut tree = ControlledChildTree::spawn()?;
+    tree.wait_for_descendant()?;
+    let root_process_id = tree.identity.process_id();
+    let descendant_process_id = tree
+        .descendant_identity
+        .as_ref()
+        .expect("captured descendant")
+        .process_id();
+    let root = tree.child.as_mut().expect("controlled root");
+    root.kill().map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("kill watchdog sleeper root failed: {error}"),
+        )
+    })?;
+    assert!(!root.wait().expect("reap watchdog sleeper root").success());
+    if let Some(root) = tree.child.take() {
+        drop(root);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    assert!(wait_until_process_gone(root_process_id, deadline));
+    assert!(process_identity(descendant_process_id)?.is_some());
+
+    drop(tree);
+    assert!(wait_until_process_gone(
+        descendant_process_id,
+        std::time::Instant::now() + Duration::from_secs(5)
+    ));
+    Ok(())
 }
