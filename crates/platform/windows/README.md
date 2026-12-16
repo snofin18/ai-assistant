@@ -203,6 +203,16 @@
   Save。readback 构造强制 mode、rows/columns、cell count 与 canonical address 一致；invalid
   scalar/selector、stale/foreign handle 均在 backend 前 fail-closed。该卡不创建 shadow、
   不计算 digest/fingerprint、不写 receipt/journal、不装配 executor 或 production Tool surface。
+- **Excel save-helper scalar-save executor orchestration**（TASK-459 / ADR-0120）：
+  doc-hidden `execute_save_helper_scalar_save` 通过窄 backend 端口按 ADR-0120 顺序编排
+  owned identity 验证、range resolution、pre metadata fingerprint、真实 shadow capture、
+  closed scalar write/Calculate/row-major Value2+Formula 回读、精确 scalar 校验、独立
+  Save、stable post-save file digest、post metadata fingerprint、retained shadow 复验与
+  helper UTC timestamp，并返回 path-free typed `ExcelSaveHelperScalarSaveReceipt`。
+  canonical row-major readback digest 强制形状/模式/坐标顺序并使用 `sha256:<64hex>`；
+  invalid input、range mismatch、aggregate bound、readback/digest/shadow 错误均在副作用
+  前或对应阶段 fail-closed，失败保留 shadow。该卡未接 `ControlSession`、helper binary、
+  COM backend、receipt JSON/journal、rollback 或 production Tool surface。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

@@ -24,7 +24,14 @@ use super::{
 #[path = "excel_com_runner_save_helper_scalar.rs"]
 mod scalar;
 
+#[path = "excel_com_runner_save_helper_scalar_save.rs"]
+mod scalar_save;
+
 pub use scalar::{ExcelSaveHelperScalar, ExcelSaveHelperScalarReadback};
+pub use scalar_save::{
+    ExcelSaveHelperSaveRange, ExcelSaveHelperScalarSaveBackend, ExcelSaveHelperScalarSaveReceipt,
+    ExcelSaveHelperScalarSaveRequest, execute_save_helper_scalar_save,
+};
 
 /// Closed range selector accepted by the private save-helper runner bridge.
 #[doc(hidden)]

@@ -47,6 +47,10 @@ pub const MAX_ACTIVE_SAVE_HELPER_SHADOWS: usize = 8;
 /// Maximum stable post-save digest window allowed by ADR-0120.
 pub const MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT: Duration = Duration::from_secs(3);
 
+pub(crate) fn validate_save_helper_request_id(request_id: &str) -> PlatformResult<()> {
+    files::validate_request_id(request_id)
+}
+
 /// Path-free evidence for one verified pre-save shadow.
 ///
 /// The physical shadow path remains private to the store. Callers may use
@@ -392,6 +396,26 @@ impl ExcelSaveHelperShadowStore {
             shadow_file_sha256: shadow_file_sha256.clone(),
             byte_count: record.byte_count,
         })
+    }
+
+    pub(crate) fn verify_retained(
+        &self,
+        shadow_id: &str,
+    ) -> PlatformResult<ExcelSaveHelperShadowEvidence> {
+        validate_shadow_id(shadow_id)?;
+        let record = self.shadows.get(shadow_id).ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save-helper shadow identifier is unknown",
+            )
+        })?;
+        let context = CaptureContext {
+            request_id: &record.request_id,
+            canonical_workbook: &record.workbook_path,
+            pre_file_sha256: &record.pre_file_sha256,
+            byte_count: record.byte_count,
+        };
+        self.verify_existing_capture(shadow_id, record, context)
     }
 
     /// Removes one shadow only after re-verifying its retained digest.
