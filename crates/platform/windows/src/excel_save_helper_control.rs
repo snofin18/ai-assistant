@@ -42,12 +42,22 @@ const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
 mod journal;
 #[path = "excel_save_helper_control_payload.rs"]
 mod payload;
+#[path = "excel_save_helper_control_receipt.rs"]
+mod receipt;
+#[path = "excel_save_helper_control_response.rs"]
+mod response;
 
 use journal::PhaseJournalStore;
 #[cfg(test)]
 use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, journal_io_error};
 use payload::{ControlPayload, ExecuteScalarSavePayload, parse_control_payload};
 pub use payload::{ExcelIdentity, encode_excel_identity};
+#[cfg(test)]
+pub use receipt::validate_encoded_a1_text_2x2_receipt_for_test;
+pub use receipt::{
+    ValidatedNamedScope, ValidatedSaveRange, ValidatedSaveReceipt, ValidatedWorksheet,
+};
+pub use response::{accepted_response, accepted_response_payload};
 
 /// Narrow port through which the helper opens its own writable workbook.
 ///
@@ -79,12 +89,19 @@ pub trait WritableWorkbookOpen {
 /// Excel. Returning `Ok` before Save, readback, stable file digest, shadow
 /// equality, and post fingerprint ultimately succeed is a contract violation.
 pub trait ScalarSaveExecutor {
-    /// Executes and verifies one already parsed scalar-save request.
+    /// Executes and verifies one already parsed scalar-save request and returns
+    /// the exact ADR-0120 D3 receipt JSON object for `request_id`.
+    ///
+    /// The returned string must contain one compact JSON object whose
+    /// `receipt_id` equals `request_id` and whose `workbook_path` equals the
+    /// bound request path. The control session validates the exact shape before
+    /// publishing `saved` or returning an accepted response.
     fn execute_scalar_save(
         &mut self,
+        request_id: &str,
         request: &ExecuteScalarSavePayload<'_>,
         excel_identity: &ExcelIdentity,
-    ) -> PlatformResult<()>;
+    ) -> PlatformResult<String>;
 }
 
 /// Fail-closed executor used until the real isolated COM save pipeline is wired.
@@ -93,9 +110,10 @@ pub struct UnavailableScalarSaveExecutor;
 impl ScalarSaveExecutor for UnavailableScalarSaveExecutor {
     fn execute_scalar_save(
         &mut self,
+        _request_id: &str,
         _request: &ExecuteScalarSavePayload<'_>,
         _excel_identity: &ExcelIdentity,
-    ) -> PlatformResult<()> {
+    ) -> PlatformResult<String> {
         Err(PlatformError::new(
             ErrorCode::CapabilityMissing,
             "Excel scalar-save executor is not available",
@@ -370,6 +388,7 @@ struct JournalBinding<'a> {
     workbook_path: &'a str,
     excel_identity: Option<&'a ExcelIdentity>,
     deadline_utc: u64,
+    save_receipt: Option<&'a ValidatedSaveReceipt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,6 +435,7 @@ pub struct ControlSession {
     control_closed: bool,
     cleanup_incident: bool,
     accepted_request_ids: VecDeque<String>,
+    last_save_receipt: Option<ValidatedSaveReceipt>,
     journal: PhaseJournalStore,
 }
 
@@ -438,6 +458,7 @@ impl ControlSession {
             control_closed: false,
             cleanup_incident: false,
             accepted_request_ids: VecDeque::new(),
+            last_save_receipt: None,
             journal,
         })
     }
@@ -611,11 +632,12 @@ impl ControlSession {
 
     fn execute_scalar_save_for_request(
         &mut self,
+        request_id: &str,
         message_kind: MessageKind,
         payload: &ControlPayload<'_>,
-    ) -> PlatformResult<()> {
+    ) -> PlatformResult<Option<String>> {
         if message_kind != MessageKind::ExecuteScalarSave {
-            return Ok(());
+            return Ok(None);
         }
         let ControlPayload::ExecuteScalarSave(request) = payload else {
             return Err(control_invalid(
@@ -626,7 +648,8 @@ impl ControlSession {
             control_invalid("Excel save helper execute_scalar_save has no Excel identity")
         })?;
         self.scalar_save
-            .execute_scalar_save(request, excel_identity)
+            .execute_scalar_save(request_id, request, excel_identity)
+            .map(Some)
     }
 
     pub(super) fn accept(
@@ -634,6 +657,7 @@ impl ControlSession {
         envelope: &ControlEnvelope,
         now_utc: u64,
     ) -> PlatformResult<Phase> {
+        self.last_save_receipt = None;
         if envelope.message_kind == MessageKind::OpenWritable {
             // The attempt latch is intentionally set before payload validation:
             // a malformed attempt must still prevent a later control-only close.
@@ -655,7 +679,11 @@ impl ControlSession {
             return Ok(self.phase);
         }
         let next_phase = transition(self.phase, envelope.message_kind)?;
-        self.execute_scalar_save_for_request(envelope.message_kind, &payload)?;
+        let save_receipt_json = self.execute_scalar_save_for_request(
+            &envelope.request_id,
+            envelope.message_kind,
+            &payload,
+        )?;
         let phases = phases_to_publish(self.phase, envelope.message_kind, next_phase);
         let opened_writable = self.open_writable_for_request(envelope.message_kind, &payload)?;
         let (workbook_path, excel_identity) =
@@ -664,6 +692,12 @@ impl ControlSession {
             } else {
                 self.resolve_journal_values(envelope, &payload)?
             };
+        let accepted_save_receipt = receipt::validate_optional_accepted_save_receipt_json(
+            save_receipt_json.as_deref(),
+            &envelope.request_id,
+            &payload,
+            &workbook_path,
+        )?;
         let binding = JournalBinding {
             request_id: &envelope.request_id,
             task_id: envelope.task_id,
@@ -672,6 +706,7 @@ impl ControlSession {
             workbook_path: &workbook_path,
             excel_identity: excel_identity.as_ref(),
             deadline_utc: envelope.request_deadline_utc,
+            save_receipt: accepted_save_receipt.as_ref(),
         };
         let mut publish_error = None;
         for phase in phases {
@@ -699,6 +734,7 @@ impl ControlSession {
             self.excel_identity = Some(opened_identity);
         }
         self.phase = next_phase;
+        self.last_save_receipt = accepted_save_receipt;
         self.accepted_request_ids
             .push_back(envelope.request_id.clone());
         Ok(next_phase)
@@ -846,3 +882,11 @@ fn current_process_start_time_100ns() -> PlatformResult<u64> {
 #[cfg(test)]
 #[path = "excel_save_helper_control_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "excel_save_helper_control_receipt_response_tests.rs"]
+mod receipt_response_tests;
+
+#[cfg(test)]
+#[path = "excel_save_helper_control_receipt_test_support.rs"]
+mod receipt_test_support;

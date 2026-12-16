@@ -39,9 +39,12 @@ use crate::excel_save_helper_shadow::{
     validate_save_helper_request_id,
 };
 
+#[path = "excel_com_runner_save_helper_scalar_save_receipt_json.rs"]
+mod receipt_json;
 #[path = "excel_com_runner_save_helper_scalar_save_types.rs"]
 mod types;
 
+pub use receipt_json::encode_excel_save_helper_save_receipt_json;
 use types::invalid_request;
 pub use types::{
     ExcelSaveHelperSaveRange, ExcelSaveHelperScalarSaveBackend, ExcelSaveHelperScalarSaveReceipt,
@@ -488,3 +491,7 @@ fn verify_failed(message: impl Into<String>) -> PlatformError {
 #[cfg(test)]
 #[path = "excel_com_runner_save_helper_scalar_save_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "excel_com_runner_save_helper_scalar_save_receipt_json_tests.rs"]
+mod receipt_json_tests;

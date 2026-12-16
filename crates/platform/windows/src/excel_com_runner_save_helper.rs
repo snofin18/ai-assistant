@@ -32,7 +32,8 @@ mod scalar_save_backend;
 pub use scalar::{ExcelSaveHelperScalar, ExcelSaveHelperScalarReadback};
 pub use scalar_save::{
     ExcelSaveHelperSaveRange, ExcelSaveHelperScalarSaveBackend, ExcelSaveHelperScalarSaveReceipt,
-    ExcelSaveHelperScalarSaveRequest, execute_save_helper_scalar_save,
+    ExcelSaveHelperScalarSaveRequest, encode_excel_save_helper_save_receipt_json,
+    execute_save_helper_scalar_save,
 };
 pub use scalar_save_backend::ExcelComRunnerSaveHelperScalarSaveBackend;
 
