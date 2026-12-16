@@ -1,6 +1,6 @@
 # TASK-462 Test process-tree sleeper fixture
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel / Windows platform test-process fixture hardening
 
 ---
@@ -89,12 +89,12 @@ git diff --check
 
 ## DoD
 
-- [ ] 测试专用 sleeper 二进制实现父/子真实进程树、PID 文件发布与显式失败。
-- [ ] 三处夹具均移除系统 sleep 工具与 PowerShell 中间层，仅识别项目 sleeper 映像名。
-- [ ] 三处 `Drop` 均兜底整树终止并等待 PID 消失，无孤儿。
-- [ ] stale identity、5 秒界限、PID 发布与全树终止语义不变。
-- [ ] 单线程/并发各 50 轮、System 日志、残留进程、三平台 clippy 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成。
+- [x] 测试专用 sleeper 二进制实现父/子真实进程树、PID 文件发布与显式失败。
+- [x] 三处夹具均移除系统 sleep 工具与 PowerShell 中间层，仅识别项目 sleeper 映像名。
+- [x] 三处 `Drop` 均兜底整树终止并等待 PID 消失，无孤儿。
+- [x] stale identity、5 秒界限、PID 发布与全树终止语义不变。
+- [x] 单线程/并发各 50 轮、System 日志、残留进程、三平台 clippy 与治理门禁全绿。
+- [x] PR/CI/merge/post-merge main CI 完成。
 
 ## 依赖
 
@@ -165,6 +165,10 @@ sleeper 由 Cargo 自动发现为 bin target。
   单目录最多 64 项），并新增 watchdog 与 recovery 两条布局回归测试（sleeper 位于
   sibling hash 的 `out`，缺失返回 `None`）；找不到仍返回显式 `Fatal`，不搜索工作
   目录或任意路径。
+- Done evidence：PR #1120 checks 22/22 completed（21 success + 1 skipped，0 failed）
+  on push run `49773982560` and pull_request run `49773996237`；merge
+  `c49630dbc740f2ec4760ae97356b080cce376eee`；post-merge main CI `49779847058`
+  success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -173,13 +177,13 @@ sleeper 由 Cargo 自动发现为 bin target。
 - [x] 三处 `Drop` 均兜底整树终止并等待 PID 消失，无孤儿；新增根先退出的 Drop 正测。
 - [x] stale identity、5 秒界限、PID 发布与全树终止语义不变。
 - [x] 最终修复后的单线程/并发各 50 轮、System 日志与残留进程复验。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR/CI/merge/post-merge main CI 完成（实现 PR #1120 + 本 Done backfill PR）。
 
 ### 5. 偏差
 
 - 产品/契约偏差：none。独立复审发现的 P1/P2/P3 已全部修复并最终复核 No findings。
-- 工具通道偏差：截至实现验证结束主线程 `shell_misuse=19`（全部由项目 hook 重写为
-  Windows PowerShell）；最终全程计数由 Done 回填 PR 固化。
+- 工具通道偏差：最终主线程 `shell_misuse=19`（全部由项目 hook 重写为 Windows
+  PowerShell；其余 exec_command 均显式使用 PowerShell）。
 - 独立审查者 shell 字段偏差：累计 3（首轮 2、次轮 1、最终轮 0），均由 hook 重写。
 
 ### 6. 更合理做法
@@ -202,6 +206,10 @@ sleeper 由 Cargo 自动发现为 bin target。
 - 无生产遗留。测试执行提示：`cargo test -p assistant-platform-windows <filter>` 会构建
   同包 bin；在干净 target 上单独使用 `--lib` 不构建 sleeper，目标用例应使用包级验收
   命令。
+- CI 观察项（非本卡产物）：pull_request Windows 首跑命中既有
+  `crates/platform/windows/tests/excel_save_helper_binary.rs` PowerShell 进程身份探针
+  冷启动超过 5 秒的抖动；仅重跑失败 job 后通过，未改该既有测试。建议另卡移除该
+  PowerShell 身份探针，避免 CI 偶发超时。
 
 ### 8. 新增长期记忆
 
