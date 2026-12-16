@@ -1,6 +1,6 @@
 # TASK-460 Excel save-helper COM runner scalar-save backend
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper COM backend adapter
 
 ---
@@ -166,6 +166,10 @@ git diff --check
   scanned_files=860，`0 error(s), 183 warning(s)`，PASSED；`refscan` →
   scanned_files=1491，`0 error(s), 0 warning(s)`，PASSED；`check-ledger` →
   `0 error(s), 0 warning(s)`，PASSED。
+- 实现 PR #1116：push run `49712060373` 与 pull_request run `49712088431` 合计
+  22/22 checks success；merge
+  `8cf39b9ecfee8ad6cf980b08de5ce086939d9779`；post-merge main CI
+  `49713884153` success。
 - 独立审查首轮仅 2 个 P3 测试缺口（入口级 stale handle、receipt Debug 显式断言不含
   shadow root）；全部补齐后复审结论为 **No findings（P0–P3）**。
 
@@ -177,14 +181,15 @@ git diff --check
 - [x] Save 前失败不 Save，失败保留原 ErrorCode 与 shadow，post 证据失败不返回 receipt。
 - [x] fake COM backend + 真实临时 workbook/shadow 负测和顺序测试完整。
 - [x] 专项、lib/bin、三平台 clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR #1116 CI、merge `8cf39b9` 与 post-merge main CI `49713884153` success 均完成。
 
 ### 5. 偏差
 
 - 产品/契约偏差：none。独立审查首轮 2 个 P3 均为测试覆盖缺口，已补齐并复审确认无
   P0–P3。
 - 工具通道偏差：本任务主线程显式 `exec_command` 的 shell 字段误填 `bash` 11 次，均由
-  项目 `PreToolUse` hook 重写为 PowerShell 执行；最终 Done 审计在收口时复核。
+  项目 `PreToolUse` hook 重写为 PowerShell 执行；Done 回填与最终收尾均显式使用
+  `powershell`，最终计数为 11。
 - 独立审查者 shell 字段偏差：首审 1 次（只读查询）、复审 0 次；均由项目 hook 重写为
   PowerShell。
 
