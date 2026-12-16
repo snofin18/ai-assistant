@@ -1,6 +1,6 @@
 # TASK-459 Excel save-helper scalar-save executor orchestration
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper scalar-save orchestration
 
 ---
@@ -195,6 +195,10 @@ git diff --check
   `check-ledger`、`git diff --check` → PASSED。
 - 独立审查首轮发现 1 P1 + 3 P2，全部修复并补负测；第二轮复审结论为
   **No findings（P0–P2）**。
+- 实现 PR #1114：push run `49700982320` 与 pull_request run `49701028687` 均为
+  11/11 success；PR rollup 22/22、`MERGEABLE`/`CLEAN`；merge
+  `504f3c81af8e44ca711ddf61abf8b82218a0fa67`；post-merge main CI
+  `49703259028` success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 核对
 
@@ -210,7 +214,7 @@ git diff --check
 - [x] fake backend + 真实临时 shadow store 覆盖成功顺序、A1/named range、全阶段错误与
   零 dispatch 负测。
 - [x] 专项、lib/bin、三平台 clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR #1114 CI、merge `504f3c8` 与 post-merge main CI `49703259028` success 均完成。
 
 ### 5. 偏差
 
@@ -220,9 +224,11 @@ git diff --check
 - 测试文件 `excel_com_runner_save_helper_scalar_save_tests.rs` 833 行，低于 gov §5.4
   900 行硬上限但高于 600 行建议值，产生 1 条既有 file-too-long warning；生产文件均已拆分
   低于 600 行。
-- 工具通道偏差：截至 Review 提交，本会话主线程显式 `exec_command` 的 shell 字段误填
-  `bash` 6 次，均由项目 `PreToolUse` hook 重写为 PowerShell 执行；最终计数在合并前复核。
-- 独立审查者 shell 字段偏差：首审 2 次、复审 0 次；均显式使用 PowerShell 执行。
+- 工具通道偏差：本会话主线程显式 `exec_command` 的 shell 字段误填 `bash` 8 次，均由
+  项目 `PreToolUse` hook 重写为 PowerShell 执行；其中 2 次发生在 Done 回填后的下一步
+  只读预读，因此以 8 作为最终审计计数。
+- 独立审查者 shell 字段偏差：首审 2 次、复审 0 次；均由项目 hook 重写后以 PowerShell
+  执行。
 
 ### 6. 新增长期记忆
 
