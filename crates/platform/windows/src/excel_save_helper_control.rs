@@ -8,7 +8,7 @@
 //!
 //! Boundaries:
 //! - Excel ownership is delegated through the narrow writable-open port;
-//! - no process launch, `NamedPipe` control loop, save, or rollback;
+//! - no process launch, `NamedPipe` control loop, or COM/save implementation;
 //! - no public API or production surface;
 //! - no generic operation or arbitrary COM member dispatch.
 //!
@@ -26,8 +26,6 @@ use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 #[cfg(test)]
 use crate::cdp::empty_object;
 use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
-#[cfg(test)]
-use crate::excel_save_helper_server::paired_excel_save_helper_runtime as pair_runtime;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -48,6 +46,11 @@ pub mod payload;
 mod receipt;
 #[path = "excel_save_helper_control_response.rs"]
 mod response;
+#[path = "excel_save_helper_control_rollback.rs"]
+pub mod rollback_runtime;
+pub use rollback_runtime::ExcelSaveHelperRollbackExecutor;
+#[cfg(test)]
+pub use rollback_runtime::UnavailableRollbackExecutor;
 
 use journal::PhaseJournalStore;
 #[cfg(test)]
@@ -71,7 +74,7 @@ pub trait WritableWorkbookOpen {
     /// Creates or opens the helper-owned writable workbook.
     fn open_writable(&mut self, workbook_path: &Path) -> PlatformResult<ExcelIdentity>;
 
-    /// Best-effort cleanup after a post-open failure before Writing commits.
+    /// Closes any workbook/runner owned by this port for cleanup or terminal shutdown.
     fn cleanup_open(&mut self) -> PlatformResult<()>;
 
     /// Returns whether this opener observed a cleanup failure.
@@ -102,8 +105,14 @@ pub trait ScalarSaveExecutor {
 }
 
 /// Combined private runtime port injected into one helper control session.
-pub trait ExcelSaveHelperRuntime: WritableWorkbookOpen + ScalarSaveExecutor {}
-impl<T> ExcelSaveHelperRuntime for T where T: WritableWorkbookOpen + ScalarSaveExecutor {}
+pub trait ExcelSaveHelperRuntime:
+    WritableWorkbookOpen + ScalarSaveExecutor + ExcelSaveHelperRollbackExecutor
+{
+}
+impl<T> ExcelSaveHelperRuntime for T where
+    T: WritableWorkbookOpen + ScalarSaveExecutor + ExcelSaveHelperRollbackExecutor
+{
+}
 /// Fail-closed executor for legacy/test entries without the real COM adapter.
 #[cfg(test)]
 pub struct UnavailableScalarSaveExecutor;
@@ -437,23 +446,11 @@ pub struct ControlSession {
     cleanup_incident: bool,
     accepted_request_ids: VecDeque<String>,
     last_save_receipt: Option<ValidatedSaveReceipt>,
+    saved_receipt_for_rollback: Option<ValidatedSaveReceipt>,
     journal: PhaseJournalStore,
 }
 
 impl ControlSession {
-    #[cfg(test)]
-    fn new(
-        trusted_helper_identity: HelperIdentity,
-        journal: PhaseJournalStore,
-        writable_open: Box<dyn WritableWorkbookOpen>,
-        scalar_save: Box<dyn ScalarSaveExecutor>,
-    ) -> PlatformResult<Self> {
-        Self::new_with_runtime(
-            trusted_helper_identity,
-            journal,
-            pair_runtime(writable_open, scalar_save),
-        )
-    }
     fn new_with_runtime(
         trusted_helper_identity: HelperIdentity,
         journal: PhaseJournalStore,
@@ -471,6 +468,7 @@ impl ControlSession {
             cleanup_incident: false,
             accepted_request_ids: VecDeque::new(),
             last_save_receipt: None,
+            saved_receipt_for_rollback: None,
             journal,
         })
     }
@@ -687,6 +685,8 @@ impl ControlSession {
             return Ok(self.phase);
         }
         let next_phase = transition(self.phase, envelope.message_kind)?;
+        self.execute_rollback_for_request(envelope.message_kind)?;
+        self.prepare_terminal_cleanup(next_phase)?;
         let save_receipt_json = self.execute_scalar_save_for_request(
             &envelope.request_id,
             envelope.message_kind,
@@ -716,25 +716,7 @@ impl ControlSession {
             deadline_utc: envelope.request_deadline_utc,
             save_receipt: accepted_save_receipt.as_ref(),
         };
-        let mut publish_error = None;
-        for phase in phases {
-            if let Err(error) = self.journal.publish(phase, &binding, now_utc) {
-                publish_error = Some(error);
-                break;
-            }
-        }
-        if let Some(error) = publish_error {
-            if opened_writable.is_some()
-                && let Err(cleanup_error) = self.runtime.cleanup_open()
-            {
-                self.cleanup_incident = true;
-                return Err(PlatformError::new(
-                    ErrorCode::Fatal,
-                    format!("{error}; writable-open cleanup also failed: {cleanup_error}"),
-                ));
-            }
-            return Err(error);
-        }
+        self.publish_phases_with_cleanup(phases, &binding, now_utc, opened_writable.is_some())?;
         if envelope.message_kind == MessageKind::StartSession {
             self.bound_session = Some(BoundSession::from_envelope(envelope, workbook_path));
         }
@@ -742,14 +724,11 @@ impl ControlSession {
             self.excel_identity = Some(opened_identity);
         }
         self.phase = next_phase;
+        self.track_saved_receipt(next_phase, accepted_save_receipt.as_ref());
         self.last_save_receipt = accepted_save_receipt;
         self.accepted_request_ids
             .push_back(envelope.request_id.clone());
         Ok(next_phase)
-    }
-
-    pub(super) const fn is_control_closed(&self) -> bool {
-        self.control_closed
     }
 
     pub(super) fn accepted_excel_identity(
@@ -772,10 +751,6 @@ impl ControlSession {
                 Err(error)
             }
         }
-    }
-
-    pub(super) fn take_cleanup_incident(&mut self) -> bool {
-        core::mem::take(&mut self.cleanup_incident)
     }
 
     pub(super) const fn phase_name(&self) -> &'static str {

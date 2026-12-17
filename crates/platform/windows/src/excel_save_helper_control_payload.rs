@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, Prefix};
 
-use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
+use assistant_platform_api::PlatformResult;
 
 use crate::cdp::{JsonValue, object, string, unsigned};
 
@@ -67,6 +67,7 @@ pub enum ControlPayload<'a> {
     StartSession { workbook_path: &'a str },
     OpenWritable { workbook_path: &'a str },
     ExecuteScalarSave(ExecuteScalarSavePayload<'a>),
+    Rollback,
     Other,
 }
 
@@ -136,10 +137,7 @@ pub fn parse_control_payload(envelope: &ControlEnvelope) -> PlatformResult<Contr
         MessageKind::StartSession => parse_start_session(&envelope.payload),
         MessageKind::OpenWritable => parse_open_writable(&envelope.payload),
         MessageKind::ExecuteScalarSave => parse_execute_scalar_save(&envelope.payload),
-        MessageKind::Rollback => Err(PlatformError::new(
-            ErrorCode::CapabilityMissing,
-            "Excel save helper rollback executor is not wired",
-        )),
+        MessageKind::Rollback => parse_rollback(&envelope.payload),
         _ => {
             let fields = envelope
                 .payload
@@ -149,6 +147,16 @@ pub fn parse_control_payload(envelope: &ControlEnvelope) -> PlatformResult<Contr
             Ok(ControlPayload::Other)
         }
     }
+}
+
+fn parse_rollback(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>> {
+    let fields = exact_object(
+        payload,
+        &["operation"],
+        "Excel save helper rollback payload",
+    )?;
+    require_operation(fields, MessageKind::Rollback)?;
+    Ok(ControlPayload::Rollback)
 }
 
 fn parse_start_session(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>> {

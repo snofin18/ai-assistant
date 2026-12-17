@@ -23,7 +23,9 @@ use crate::excel_save_helper_control::{
 };
 #[cfg(test)]
 use crate::excel_save_helper_control::{
-    ExcelIdentity, ScalarSaveExecutor, UnavailableScalarSaveExecutor, WritableWorkbookOpen,
+    ExcelIdentity, ExcelSaveHelperRollbackExecutor, ScalarSaveExecutor,
+    UnavailableRollbackExecutor, UnavailableScalarSaveExecutor, ValidatedSaveReceipt,
+    WritableWorkbookOpen,
 };
 use assistant_ipc::{
     IpcError, LocalControlChannel, LocalControlResponse, NamedPipeTransport, Transport,
@@ -148,7 +150,11 @@ impl HelperOptions {
 }
 
 #[cfg(test)]
-type PairedExcelSaveHelperRuntime = (Box<dyn WritableWorkbookOpen>, Box<dyn ScalarSaveExecutor>);
+type PairedExcelSaveHelperRuntime = (
+    Box<dyn WritableWorkbookOpen>,
+    Box<dyn ScalarSaveExecutor>,
+    Box<dyn ExcelSaveHelperRollbackExecutor>,
+);
 
 #[cfg(test)]
 impl WritableWorkbookOpen for PairedExcelSaveHelperRuntime {
@@ -179,12 +185,27 @@ impl ScalarSaveExecutor for PairedExcelSaveHelperRuntime {
 }
 
 #[cfg(test)]
-/// Pairs test-only open and scalar-save ports behind one runtime.
+impl ExcelSaveHelperRollbackExecutor for PairedExcelSaveHelperRuntime {
+    fn execute_rollback(
+        &mut self,
+        excel_identity: &ExcelIdentity,
+        receipt: &ValidatedSaveReceipt,
+    ) -> PlatformResult<()> {
+        self.2.execute_rollback(excel_identity, receipt)
+    }
+}
+
+#[cfg(test)]
+/// Pairs test-only open, scalar-save, and unavailable rollback ports behind one runtime.
 pub fn paired_excel_save_helper_runtime(
     writable_open: Box<dyn WritableWorkbookOpen>,
     scalar_save: Box<dyn ScalarSaveExecutor>,
 ) -> Box<dyn ExcelSaveHelperRuntime> {
-    Box::new((writable_open, scalar_save))
+    Box::new((
+        writable_open,
+        scalar_save,
+        Box::new(UnavailableRollbackExecutor) as Box<dyn ExcelSaveHelperRollbackExecutor>,
+    ))
 }
 
 #[cfg(test)]
@@ -419,7 +440,12 @@ where
     serve_control_loop(&mut transport, options, &mut control)
 }
 
-fn serve_control_loop<T: Transport>(
+/// Serves correlated control messages until control-only close or terminal completion.
+///
+/// # Errors
+/// Returns an error on transport/protocol failure or cleanup incident; terminal and
+/// control-only paths drain and close the supplied transport before succeeding.
+pub fn serve_control_loop<T: Transport>(
     transport: &mut T,
     options: &HelperOptions,
     control: &mut ControlSession,
@@ -463,10 +489,10 @@ fn serve_control_loop<T: Transport>(
             }
             return Err(error);
         }
-        if control.is_control_closed() {
+        if control.is_control_closed() || control.is_terminal() {
             // `DisconnectNamedPipe` discards unread bytes. Give a local client
             // one bounded drain window before returning and closing the server
-            // side; the response is already fully written to the pipe.
+            // side; the control-only or terminal response is already written.
             std::thread::sleep(CONTROL_CLOSED_DRAIN);
             transport.close()?;
             return Ok(());
