@@ -1,6 +1,6 @@
 # TASK-466 Excel save-helper rollback runtime wiring
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper rollback runtime wiring
 
 ---
@@ -182,6 +182,13 @@ ToolBus、`tools.json`、rollback recipe、recovery registration 与 assembly �
   input 4，palette 1 ignored，doctest 通过；`cargo test -q --workspace` 全绿。
 - host、Linux 与 macOS target clippy 通过（仅既有 `clippy::assert_is_empty` unknown-lint
   warning）；`cargo fmt --all --check`、`git diff --check` 与六项 governance gate 全绿。
+- Done evidence：PR #1128 checks 22/22 completed（21 success + 1 skipped，0 failed）；
+  push run `50006764706` success（10 success + 1 skipped），pull_request run
+  `50006800472` success（11 success）；merge
+  `b34cdfc2e9749470a2cd485ce1e4b88984891105`；post-merge main CI `50017040248`
+  success（10 success + 1 skipped，0 failed）。该 run 首轮与 macOS job-only rerun 均在
+  15 分钟排队后被基础设施 `cancelled`（runner 未启动、steps 为空）；完整 run rerun
+  后全绿，未改代码或 CI 配置。
 - 独立只读复审首轮报 3 项：P1 rollback 成功先清 receipt 早于 closing journal 提交；P2
   rollback 失败后 server 退出前显式 cleanup 失败可能丢失；P3 缺 terminal server-exit
   覆盖。均已修复并补回归，复核返回 `No findings（P0-P3）`；`handle_discipline` 首轮也拦截了
@@ -195,13 +202,15 @@ ToolBus、`tools.json`、rollback recipe、recovery registration 与 assembly �
 - [x] `Closing -> Shutdown -> Terminal` 清理成功才发布 terminal，失败保留 closing。
 - [x] 真实 `WindowsExcelSaveHelperRuntime` 接线 COM rollback backend，未 open 时 typed fail-closed。
 - [x] rollback/terminal server loop、package/workspace、三平台 clippy、fmt 与六项治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR/CI/merge/post-merge main CI 完成（PR #1128 / merge `b34cdfc2` / main CI
+  `50017040248`）。
 
 ### 5. 偏差
 
 - 产品/契约偏差：none。复审 3 项 findings 已全部修复；最终复核 `No findings（P0-P3）`。
-- 工具通道偏差：本轮主线程 `shell_misuse=14`（14 次 `exec_command` 误填 `bash` 字段），
-  均由项目 hook/执行通道落到 PowerShell；其余 `exec_command` 均显式 `powershell`。
+- 工具通道偏差：本轮主线程最终 `shell_misuse=17`（实现阶段 14 次，Done 收口
+  只读/准备阶段 3 次 `exec_command` 误填 `bash` 字段），均由项目 hook/执行通道落到
+  PowerShell；其余 `exec_command` 均显式 `powershell`。
 - 本卡未启动真实 Excel/COM：真实人类在场 save/restore 验收与 production surface 仍归后续。
 
 ### 6. 更合理做法
