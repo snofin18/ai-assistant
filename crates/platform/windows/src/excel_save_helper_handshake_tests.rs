@@ -22,14 +22,16 @@ use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 use crate::excel_process::{ExcelProcessIdentity, process_identity};
 use crate::excel_save_helper_control::{ExcelIdentity, WritableWorkbookOpen};
 use crate::excel_save_helper_server::{
-    HelperExitCode, HelperOptions, HelperServerError, parse_arguments,
-    run_from_cli_with_writable_open, serve_once_with_writable_open,
+    HelperExitCode, HelperOptions, HelperServerError, normalize_canonical_shadow_root_target,
+    parse_arguments, run_from_cli_with_writable_open, serve_once_with_writable_open,
+    validate_shadow_root_drive_type,
 };
 
 const CHILD_MODE_ENVIRONMENT: &str = "TASK423_HELPER_MODE";
 const CHILD_PIPE_ENVIRONMENT: &str = "TASK423_HELPER_PIPE";
 const CHILD_HOST_IMAGE_ENVIRONMENT: &str = "TASK423_HELPER_HOST_IMAGE";
 const CHILD_JOURNAL_ROOT_ENVIRONMENT: &str = "TASK434_HELPER_JOURNAL_ROOT";
+const CHILD_SHADOW_ROOT_ENVIRONMENT: &str = "TASK463_HELPER_SHADOW_ROOT";
 const CHILD_TIMEOUT_ENVIRONMENT: &str = "TASK423_HELPER_TIMEOUT_MS";
 const CHILD_TOKEN_ENVIRONMENT: &str = "TASK423_HELPER_TOKEN";
 const CHILD_TEST_NAME: &str = "excel_save_helper_handshake_tests::helper_process_entrypoint";
@@ -66,6 +68,7 @@ struct HelperConfiguration {
     token: String,
     allowed_host_image: String,
     journal_root: TestJournalRoot,
+    shadow_root: TestJournalRoot,
 }
 
 struct TestJournalRoot {
@@ -74,7 +77,16 @@ struct TestJournalRoot {
 
 impl TestJournalRoot {
     fn new(session: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("assistant-task434-handshake-{session}"));
+        Self::new_with_kind("journal", session)
+    }
+
+    fn shadow(session: &str) -> Self {
+        Self::new_with_kind("shadow", session)
+    }
+
+    fn new_with_kind(kind: &str, session: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("assistant-task434-handshake-{kind}-{session}"));
         fs::create_dir_all(&path).unwrap_or_else(|_| std::process::abort());
         Self { path }
     }
@@ -209,6 +221,8 @@ fn test_excel_save_helper_handshake_arguments_are_bounded() {
         std::ffi::OsString::from(r"C:\host.exe"),
         std::ffi::OsString::from("--journal-root"),
         std::ffi::OsString::from(std::env::temp_dir()),
+        std::ffi::OsString::from("--shadow-root"),
+        std::ffi::OsString::from(r"C:\shadow-root"),
         std::ffi::OsString::from("--timeout-ms"),
         std::ffi::OsString::from("5000"),
     ]);
@@ -216,7 +230,10 @@ fn test_excel_save_helper_handshake_arguments_are_bounded() {
         missing_token,
         Err(HelperServerError::TokenEnvironment)
     ));
+}
 
+#[test]
+fn test_excel_save_helper_handshake_arguments_reject_invalid_values() {
     let invalid_cases = [
         ("--pipe", r"..\escape".to_string()),
         ("--pipe", r"\\server\pipe".to_string()),
@@ -225,6 +242,15 @@ fn test_excel_save_helper_handshake_arguments_are_bounded() {
         ("--token-env", "a".repeat(129)),
         ("--host-image", "relative.exe".to_string()),
         ("--host-image", format!(r"C:\{}", "a".repeat(32_768))),
+        ("--shadow-root", "relative-shadow".to_string()),
+        ("--shadow-root", r"\\server\share".to_string()),
+        ("--shadow-root", format!(r"C:\{}", "a".repeat(1_024))),
+        ("--shadow-root", r"C:\parent\..\shadow".to_string()),
+        ("--shadow-root", r"C:\journal\.\shadow".to_string()),
+        ("--shadow-root", r"C://shadow".to_string()),
+        ("--shadow-root", r"\\?\C:\shadow".to_string()),
+        ("--shadow-root", r"C:\shadow.".to_string()),
+        ("--shadow-root", r"C:\shadow ".to_string()),
         ("--timeout-ms", "99".to_string()),
         ("--timeout-ms", "30001".to_string()),
         ("--timeout-ms", "not-a-number".to_string()),
@@ -236,6 +262,94 @@ fn test_excel_save_helper_handshake_arguments_are_bounded() {
             "invalid helper argument was accepted: {flag}={value}"
         );
     }
+    let overlapping_root = std::env::temp_dir().to_string_lossy().into_owned();
+    assert!(matches!(
+        parse_arguments(replace_argument("--shadow-root", &overlapping_root)),
+        Err(HelperServerError::InvalidArguments)
+    ));
+}
+
+#[test]
+fn test_excel_save_helper_handshake_rejects_aliased_or_overlapping_shadow_roots() {
+    let fixture = TestJournalRoot::new(&format!("roots-{}", std::process::id()));
+    let journal = fixture.path().join("journal");
+    let shadow = fixture.path().join("shadow");
+    fs::create_dir_all(&journal).unwrap_or_else(|_| std::process::abort());
+    fs::create_dir_all(&shadow).unwrap_or_else(|_| std::process::abort());
+
+    let options = |journal_root: &Path, shadow_root: &Path| {
+        HelperOptions::new(
+            "assistant-task463-roots".to_owned(),
+            "TASK463_TOKEN".to_owned(),
+            r"C:\host.exe".to_owned(),
+            journal_root.to_path_buf(),
+            shadow_root.to_path_buf(),
+            Duration::from_secs(1),
+        )
+    };
+
+    let parent_alias = journal.join("..").join("shadow");
+    assert!(matches!(
+        options(&parent_alias, &shadow),
+        Err(HelperServerError::InvalidArguments)
+    ));
+
+    let canonical_shadow = fs::canonicalize(&shadow).unwrap_or_else(|_| std::process::abort());
+    let verbatim_shadow = if canonical_shadow.to_string_lossy().starts_with(r"\\?\") {
+        canonical_shadow
+    } else {
+        PathBuf::from(format!(r"\\?\{}", canonical_shadow.to_string_lossy()))
+    };
+    assert!(matches!(
+        options(&shadow, &verbatim_shadow),
+        Err(HelperServerError::InvalidArguments)
+    ));
+    let disjoint_verbatim = PathBuf::from(format!(
+        r"\\?\{}",
+        fixture.path().join("verbatim-shadow").display()
+    ));
+    assert!(matches!(
+        options(&journal, &disjoint_verbatim),
+        Err(HelperServerError::InvalidArguments)
+    ));
+
+    let dotted_shadow = PathBuf::from(format!(r"{}\.\nested-shadow", fixture.path().display()));
+    assert!(matches!(
+        options(&journal, &dotted_shadow),
+        Err(HelperServerError::InvalidArguments)
+    ));
+
+    let nested_shadow = journal.join("nested-shadow");
+    assert!(matches!(
+        options(&journal, &nested_shadow),
+        Err(HelperServerError::InvalidArguments)
+    ));
+
+    let ambiguous_shadow = fixture.path().join("shadow.");
+    assert!(matches!(
+        options(&journal, &ambiguous_shadow),
+        Err(HelperServerError::InvalidArguments)
+    ));
+
+    let disjoint_shadow = fixture.path().join("disjoint-shadow");
+    assert!(options(&journal, &disjoint_shadow).is_ok());
+}
+
+#[test]
+fn test_excel_save_helper_handshake_rejects_mapped_remote_shadow_drive() {
+    assert!(matches!(
+        validate_shadow_root_drive_type(4),
+        Err(HelperServerError::InvalidArguments)
+    ));
+    assert!(validate_shadow_root_drive_type(3).is_ok());
+    assert!(matches!(
+        normalize_canonical_shadow_root_target(Path::new(r"\\?\UNC\server\share\shadow")),
+        Err(HelperServerError::InvalidArguments)
+    ));
+    assert_eq!(
+        normalize_canonical_shadow_root_target(Path::new(r"\\?\C:\shadow")).ok(),
+        Some(PathBuf::from(r"C:\shadow"))
+    );
 }
 
 fn replace_argument(flag: &str, value: &str) -> Vec<std::ffi::OsString> {
@@ -246,6 +360,10 @@ fn replace_argument(flag: &str, value: &str) -> Vec<std::ffi::OsString> {
         std::ffi::OsString::from("TASK423_TOKEN"),
         std::ffi::OsString::from("--host-image"),
         std::ffi::OsString::from(r"C:\host.exe"),
+        std::ffi::OsString::from("--journal-root"),
+        std::ffi::OsString::from(std::env::temp_dir()),
+        std::ffi::OsString::from("--shadow-root"),
+        std::ffi::OsString::from(r"C:\shadow-root"),
         std::ffi::OsString::from("--timeout-ms"),
         std::ffi::OsString::from("5000"),
     ];
@@ -348,6 +466,7 @@ fn helper_configuration() -> HelperConfiguration {
         token: session.to_string(),
         allowed_host_image: current_executable.to_string_lossy().into_owned(),
         journal_root: TestJournalRoot::new(session.as_str()),
+        shadow_root: TestJournalRoot::shadow(session.as_str()),
     }
 }
 
@@ -355,6 +474,7 @@ fn options_from_environment() -> Result<HelperOptions, HelperServerError> {
     let pipe_name = environment_value(CHILD_PIPE_ENVIRONMENT)?;
     let allowed_host_image = environment_value(CHILD_HOST_IMAGE_ENVIRONMENT)?;
     let journal_root = environment_value(CHILD_JOURNAL_ROOT_ENVIRONMENT)?;
+    let shadow_root = environment_value(CHILD_SHADOW_ROOT_ENVIRONMENT)?;
     let timeout_ms = environment_value(CHILD_TIMEOUT_ENVIRONMENT)?;
     let timeout = timeout_ms
         .parse::<u64>()
@@ -364,6 +484,7 @@ fn options_from_environment() -> Result<HelperOptions, HelperServerError> {
         CHILD_TOKEN_ENVIRONMENT.to_string(),
         allowed_host_image,
         PathBuf::from(journal_root),
+        PathBuf::from(shadow_root),
         Duration::from_millis(timeout),
     )
 }
@@ -394,6 +515,10 @@ fn spawn_helper(configuration: &HelperConfiguration) -> ChildGuard {
         .env(
             CHILD_JOURNAL_ROOT_ENVIRONMENT,
             configuration.journal_root.path(),
+        )
+        .env(
+            CHILD_SHADOW_ROOT_ENVIRONMENT,
+            configuration.shadow_root.path(),
         )
         .env(CHILD_TIMEOUT_ENVIRONMENT, "5000")
         .env(CHILD_TOKEN_ENVIRONMENT, &configuration.token)

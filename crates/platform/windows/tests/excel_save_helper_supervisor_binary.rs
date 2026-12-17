@@ -32,9 +32,9 @@ mod cdp {
 mod supervisor;
 
 use supervisor::{
-    CleanControlExpectation, CleanControlObservation, HelperLaunchRequest, ProcessIdentity,
-    RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals, decide_recovery_action,
-    launch_helper, terminate_recovery_excel,
+    CleanControlExpectation, CleanControlObservation, HelperLaunchRequest, HelperLaunchRoots,
+    ProcessIdentity, RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals,
+    decide_recovery_action, launch_helper, terminate_recovery_excel,
 };
 
 const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
@@ -47,7 +47,9 @@ const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 static NEXT_JOURNAL_ROOT: AtomicU64 = AtomicU64::new(1);
 
 struct TestJournalRoot {
+    parent: PathBuf,
     path: PathBuf,
+    shadow_path: PathBuf,
 }
 
 struct ControlledProcess {
@@ -314,20 +316,33 @@ fn terminate_controlled_process(
 impl TestJournalRoot {
     fn new() -> PlatformResult<Self> {
         let sequence = NEXT_JOURNAL_ROOT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "assistant-task436-helper-journal-{}-{sequence}",
+        let parent = std::env::temp_dir().join(format!(
+            "assistant-task463-helper-fixture-{}-{sequence}",
             std::process::id()
         ));
-        fs::create_dir(&path).map_err(|error| {
+        let path = parent.join("journals");
+        let shadow_path = parent.join("shadows");
+        fs::create_dir_all(&path).map_err(|error| {
             supervisor::supervisor_io_error("create test journal root", 0, &error)
         })?;
-        Ok(Self { path })
+        fs::create_dir_all(&shadow_path).map_err(|error| {
+            supervisor::supervisor_io_error("create test shadow root", 0, &error)
+        })?;
+        Ok(Self {
+            parent,
+            path,
+            shadow_path,
+        })
+    }
+
+    fn fixture_root(&self) -> &Path {
+        &self.parent
     }
 }
 
 impl Drop for TestJournalRoot {
     fn drop(&mut self) {
-        if fs::remove_dir_all(&self.path).is_err() {
+        if fs::remove_dir_all(&self.parent).is_err() {
             // Test cleanup remains best effort after assertions complete.
         }
     }
@@ -336,7 +351,7 @@ impl Drop for TestJournalRoot {
 fn helper_request(
     pipe_name: &str,
     timeout: Duration,
-    journal_root: &Path,
+    root: &TestJournalRoot,
 ) -> PlatformResult<HelperLaunchRequest> {
     let host_image = std::env::current_exe()
         .map_err(|error| supervisor::supervisor_io_error("locate Host image", 0, &error))?;
@@ -345,7 +360,7 @@ fn helper_request(
         pipe_name.to_owned(),
         TOKEN_ENVIRONMENT.to_owned(),
         host_image,
-        journal_root.to_path_buf(),
+        HelperLaunchRoots::new(root.path.clone(), root.shadow_path.clone()),
         timeout,
     )
 }
@@ -545,7 +560,7 @@ fn test_supervisor_launches_identity_bound_helper_and_completes_handshake() -> P
     let (session, pipe_name) = new_session()?;
     let token = session;
     let journal_root = TestJournalRoot::new()?;
-    let request = helper_request(&pipe_name, Duration::from_secs(5), &journal_root.path)?;
+    let request = helper_request(&pipe_name, Duration::from_secs(5), &journal_root)?;
     let mut helper = launch_helper(&request, &token, probe_process_identity)?;
     let process_id = helper.identity().process_id;
     assert!(process_id > 0);
@@ -592,7 +607,7 @@ fn test_supervisor_launches_identity_bound_helper_and_completes_handshake() -> P
 fn test_supervisor_observes_bounded_helper_timeout_and_reaps() -> PlatformResult<()> {
     let (session, pipe_name) = new_session()?;
     let journal_root = TestJournalRoot::new()?;
-    let request = helper_request(&pipe_name, Duration::from_secs(2), &journal_root.path)?;
+    let request = helper_request(&pipe_name, Duration::from_secs(2), &journal_root)?;
     let mut helper = launch_helper(&request, &session, probe_process_identity)?;
     let process_id = helper.identity().process_id;
     let status = helper.wait_for_exit(IDENTITY_TIMEOUT)?;
@@ -604,7 +619,7 @@ fn test_supervisor_observes_bounded_helper_timeout_and_reaps() -> PlatformResult
 fn test_supervisor_explicit_termination_leaves_no_helper_process() -> PlatformResult<()> {
     let (session, pipe_name) = new_session()?;
     let journal_root = TestJournalRoot::new()?;
-    let request = helper_request(&pipe_name, Duration::from_secs(30), &journal_root.path)?;
+    let request = helper_request(&pipe_name, Duration::from_secs(30), &journal_root)?;
     let mut helper = launch_helper(&request, &session, probe_process_identity)?;
     let process_id = helper.identity().process_id;
     let status = helper.terminate()?;
@@ -619,7 +634,7 @@ fn test_supervisor_explicit_termination_leaves_no_helper_process() -> PlatformRe
 fn test_supervisor_crash_before_clean_shutdown_retains_early_journals() -> PlatformResult<()> {
     let (session, pipe_name) = new_session()?;
     let journal_root = TestJournalRoot::new()?;
-    let request = helper_request(&pipe_name, Duration::from_secs(30), &journal_root.path)?;
+    let request = helper_request(&pipe_name, Duration::from_secs(30), &journal_root)?;
     let mut helper = launch_helper(&request, &session, probe_process_identity)?;
     let helper_identity = helper.identity().clone();
     let process_id = helper.identity().process_id;
@@ -706,7 +721,7 @@ fn test_supervisor_crash_before_clean_shutdown_retains_early_journals() -> Platf
 #[test]
 fn test_recovery_termination_executes_only_identity_matched_process() -> PlatformResult<()> {
     let root = TestJournalRoot::new()?;
-    let mut process = ControlledProcess::spawn(&root.path)?;
+    let mut process = ControlledProcess::spawn(root.fixture_root())?;
     let process_id = process.identity.process_id;
     let descendant_process_id = process.descendant_identity.process_id;
     terminate_recovery_excel(
@@ -726,7 +741,7 @@ fn test_recovery_termination_executes_only_identity_matched_process() -> Platfor
 #[test]
 fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> PlatformResult<()> {
     let root = TestJournalRoot::new()?;
-    let mut process = ControlledProcess::spawn(&root.path)?;
+    let mut process = ControlledProcess::spawn(root.fixture_root())?;
     let process_id = process.identity.process_id;
     let descendant_process_id = process.descendant_identity.process_id;
     let mut stale_identity = process.identity.clone();
@@ -773,7 +788,7 @@ fn test_recovery_termination_rejects_stale_identity_and_live_helper() -> Platfor
 #[test]
 fn test_controlled_process_drop_terminates_descendant_after_root_exit() -> PlatformResult<()> {
     let root = TestJournalRoot::new()?;
-    let mut process = ControlledProcess::spawn(&root.path)?;
+    let mut process = ControlledProcess::spawn(root.fixture_root())?;
     let root_process_id = process.identity.process_id;
     let descendant_process_id = process.descendant_identity.process_id;
     let root_child = process

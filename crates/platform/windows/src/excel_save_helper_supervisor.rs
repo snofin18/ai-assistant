@@ -17,19 +17,25 @@
 //! 3. identity mismatch, access failure, expired deadline, or malformed journal is incident-only.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use assistant_ipc::validate_authentication_token;
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
+#[cfg(windows)]
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+#[cfg(windows)]
+use windows::core::PCWSTR;
 
 const MIN_HELPER_TIMEOUT_MS: u64 = 100;
 const MAX_HELPER_TIMEOUT_MS: u64 = 30_000;
 const MAX_PIPE_NAME_BYTES: usize = 200;
 const MAX_TOKEN_ENVIRONMENT_BYTES: usize = 128;
 const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
+const MAX_SHADOW_ROOT_BYTES: usize = 1_024;
+const DRIVE_REMOTE: u32 = 4;
 const IDENTITY_POLL_INTERVAL: Duration = Duration::from_millis(20);
 #[cfg(windows)]
 const RECOVERY_TERMINATION_PID_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PID";
@@ -102,6 +108,24 @@ impl ProcessIdentity {
     }
 }
 
+/// Bound helper journal and shadow roots for one fixed launch request.
+#[derive(Debug, Clone)]
+pub struct HelperLaunchRoots {
+    pub journal_root: PathBuf,
+    pub shadow_root: PathBuf,
+}
+
+impl HelperLaunchRoots {
+    /// Construct the paired roots for one helper launch.
+    #[must_use]
+    pub const fn new(journal_root: PathBuf, shadow_root: PathBuf) -> Self {
+        Self {
+            journal_root,
+            shadow_root,
+        }
+    }
+}
+
 /// Validated fixed launch request for one Excel save-helper process.
 ///
 /// The request contains no token; the caller supplies it only through the
@@ -113,7 +137,7 @@ pub struct HelperLaunchRequest {
     pub pipe_name: String,
     pub token_environment_variable: String,
     pub host_image: PathBuf,
-    pub journal_root: PathBuf,
+    pub roots: HelperLaunchRoots,
     pub timeout: Duration,
 }
 
@@ -128,7 +152,7 @@ impl HelperLaunchRequest {
         pipe_name: String,
         token_environment_variable: String,
         host_image: PathBuf,
-        journal_root: PathBuf,
+        roots: HelperLaunchRoots,
         timeout: Duration,
     ) -> PlatformResult<Self> {
         let request = Self {
@@ -136,7 +160,7 @@ impl HelperLaunchRequest {
             pipe_name,
             token_environment_variable,
             host_image,
-            journal_root,
+            roots,
             timeout,
         };
         request.validate()?;
@@ -146,7 +170,13 @@ impl HelperLaunchRequest {
     fn validate(&self) -> PlatformResult<()> {
         validate_executable_path(&self.helper_executable, "helper executable")?;
         validate_executable_path(&self.host_image, "Host image")?;
-        validate_executable_path(&self.journal_root, "journal root")?;
+        validate_executable_path(&self.roots.journal_root, "journal root")?;
+        validate_shadow_root(&self.roots.shadow_root)?;
+        if roots_overlap(&self.roots.journal_root, &self.roots.shadow_root)? {
+            return Err(supervisor_invalid(
+                "helper launch journal and shadow roots must not overlap",
+            ));
+        }
         validate_pipe_name(&self.pipe_name)?;
         validate_token_environment_variable(&self.token_environment_variable)?;
         let timeout_ms = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
@@ -167,7 +197,9 @@ impl HelperLaunchRequest {
             OsString::from("--host-image"),
             self.host_image.as_os_str().to_owned(),
             OsString::from("--journal-root"),
-            self.journal_root.as_os_str().to_owned(),
+            self.roots.journal_root.as_os_str().to_owned(),
+            OsString::from("--shadow-root"),
+            self.roots.shadow_root.as_os_str().to_owned(),
             OsString::from("--timeout-ms"),
             OsString::from(self.timeout.as_millis().to_string()),
         ]
@@ -548,6 +580,166 @@ fn validate_executable_path(path: &Path, context: &str) -> PlatformResult<()> {
         )));
     }
     Ok(())
+}
+
+fn validate_shadow_root(path: &Path) -> PlatformResult<()> {
+    validate_shadow_root_syntax(path)?;
+
+    let text = path
+        .to_str()
+        .ok_or_else(|| supervisor_invalid("shadow root path is not UTF-8"))?;
+    validate_shadow_root_drive_type(shadow_root_drive_type(text)?)?;
+
+    let canonical = canonical_root_identity(path)?;
+    let canonical = normalize_canonical_shadow_root_target(&canonical)?;
+    validate_shadow_root_syntax(&canonical)?;
+    let canonical_text = canonical
+        .to_str()
+        .ok_or_else(|| supervisor_invalid("resolved shadow root path is not UTF-8"))?;
+    validate_shadow_root_drive_type(shadow_root_drive_type(canonical_text)?)
+}
+
+fn validate_shadow_root_syntax(path: &Path) -> PlatformResult<()> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| supervisor_invalid("shadow root path is not UTF-8"))?;
+    let local_drive_prefix = matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_))
+    );
+    let has_ambiguous_segment = text.split(['\\', '/']).any(|segment| {
+        segment == "." || segment == ".." || segment.ends_with('.') || segment.ends_with(' ')
+    });
+    if text.is_empty()
+        || text.len() > MAX_SHADOW_ROOT_BYTES
+        || text.chars().any(char::is_control)
+        || text.contains("://")
+        || text.starts_with(r"\\")
+        || text.starts_with("//")
+        || !path.is_absolute()
+        || !local_drive_prefix
+        || has_ambiguous_segment
+    {
+        return Err(supervisor_invalid(
+            "shadow root must be a bounded local absolute path without ambiguous components",
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_canonical_shadow_root_target(path: &Path) -> PlatformResult<PathBuf> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| supervisor_invalid("resolved shadow root path is not UTF-8"))?;
+    if let Some(remainder) = text.strip_prefix(r"\\?\") {
+        if remainder.starts_with(r"UNC\")
+            || remainder.starts_with(r"\\")
+            || remainder.starts_with("//")
+        {
+            return Err(supervisor_invalid(
+                "resolved shadow root must remain on a local drive",
+            ));
+        }
+        return Ok(PathBuf::from(remainder));
+    }
+    if text.starts_with(r"\\") || text.starts_with("//") {
+        return Err(supervisor_invalid(
+            "resolved shadow root must remain on a local drive",
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+#[allow(unsafe_code)]
+fn shadow_root_drive_type(text: &str) -> PlatformResult<u32> {
+    let bytes = text.as_bytes();
+    let [drive, b':', separator, ..] = bytes else {
+        return Err(supervisor_invalid(
+            "shadow root must start with a local drive root",
+        ));
+    };
+    if !drive.is_ascii_alphabetic() || !matches!(*separator, b'\\' | b'/') {
+        return Err(supervisor_invalid(
+            "shadow root must start with a local drive root",
+        ));
+    }
+    let drive_prefix = text
+        .get(..2)
+        .ok_or_else(|| supervisor_invalid("shadow root drive prefix is not valid UTF-8"))?;
+    let root = format!("{drive_prefix}\\");
+    let mut wide: Vec<u16> = root.encode_utf16().collect();
+    wide.push(0);
+    // SAFETY: wide is NUL-terminated and remains alive for this synchronous call.
+    Ok(unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) })
+}
+
+fn validate_shadow_root_drive_type(drive_type: u32) -> PlatformResult<()> {
+    if drive_type == DRIVE_REMOTE {
+        return Err(supervisor_invalid(
+            "shadow root must not use a mapped network drive",
+        ));
+    }
+    Ok(())
+}
+
+fn roots_overlap(first: &Path, second: &Path) -> PlatformResult<bool> {
+    let first = canonical_root_identity(first)?;
+    let second = canonical_root_identity(second)?;
+    let first = normalize_root_path(&first)?;
+    let second = normalize_root_path(&second)?;
+    Ok(first == second
+        || is_path_descendant(&first, &second)
+        || is_path_descendant(&second, &first))
+}
+
+fn canonical_root_identity(path: &Path) -> PlatformResult<PathBuf> {
+    let mut current = path.to_path_buf();
+    let mut missing_components = Vec::new();
+    loop {
+        match std::fs::canonicalize(&current) {
+            Ok(mut canonical) => {
+                for component in missing_components.iter().rev() {
+                    canonical.push(component);
+                }
+                return Ok(canonical);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let name = current
+                    .file_name()
+                    .ok_or_else(|| supervisor_invalid("root path has no existing ancestor"))?
+                    .to_os_string();
+                missing_components.push(name);
+                current = current
+                    .parent()
+                    .ok_or_else(|| supervisor_invalid("root path has no existing ancestor"))?
+                    .to_path_buf();
+            }
+            Err(_) => {
+                return Err(supervisor_invalid(
+                    "root path could not be resolved for overlap validation",
+                ));
+            }
+        }
+    }
+}
+
+fn normalize_root_path(path: &Path) -> PlatformResult<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| supervisor_invalid("resolved root path is not UTF-8"))?;
+    let normalized = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(text)
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    Ok(normalized.trim_end_matches('\\').to_owned())
+}
+
+fn is_path_descendant(candidate: &str, root: &str) -> bool {
+    candidate.len() > root.len()
+        && candidate.starts_with(root)
+        && candidate.as_bytes().get(root.len()) == Some(&b'\\')
 }
 
 fn validate_pipe_name(pipe_name: &str) -> PlatformResult<()> {
