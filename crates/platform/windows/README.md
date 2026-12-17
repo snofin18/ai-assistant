@@ -249,6 +249,18 @@
   复查。supervisor 固定 12 参数并执行同等校验。旧 writable-open / `ControlSession`
   兼容入口仅保留测试路径并使用 `UnavailableScalarSaveExecutor`；不启动真实 Excel，
   production `tools.json`/ToolBus、rollback 与 assembly 继续关闭。
+- **Excel save-helper rollback core is private and verified**（TASK-464 / ADR-0120）：
+  shadow store 私有校验 retained shadow/request/path 绑定、`shadow_file_sha256 ==
+  pre_file_sha256`、当前目标 `post_file_sha256` 与 restore 前真实字节 digest；doc-hidden
+  rollback core 固定执行 owned identity → post metadata fingerprint → 稳定 post file
+  digest → shadow/target 预复验 → close backend → close 后稳定 post digest → 原子恢复 →
+  verified cleanup。恢复使用同目录 create-new/synced temp、目标 backup 与 hard-link
+  publish；任何回退删除前复核目标仍等于本次发布的 pre digest，用户漂移时保留 target、
+  backup 与 shadow 并返回 `VerifyFailed`；hard-link 不可用时使用 create-new/synced
+  copy 恢复且目标重现时不覆盖。仅在 restored digest 精确匹配 pre 后调用
+  `cleanup_verified`。`rollback` payload 在 runtime 未接线前显式返回
+  `CapabilityMissing`，不推进 phase/journal；真实 COM rollback backend、ControlSession/
+  helper binary 接线、ToolBus 与 production surface 仍在后续卡关闭。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

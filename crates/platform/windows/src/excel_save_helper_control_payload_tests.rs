@@ -242,3 +242,13 @@ fn test_execute_scalar_save_rejects_scalar_and_exact_field_violations() -> Platf
     assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
     Ok(())
 }
+
+#[test]
+fn test_rollback_payload_fails_closed_until_executor_is_wired() {
+    let mut envelope = control_envelope(object([("operation", string("rollback"))]));
+    envelope.message_kind = MessageKind::Rollback;
+    let error = parse_control_payload(&envelope)
+        .err()
+        .unwrap_or_else(|| control_invalid("unwired rollback payload was accepted"));
+    assert_eq!(error.code(), ErrorCode::CapabilityMissing);
+}

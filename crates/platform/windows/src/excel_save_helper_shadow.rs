@@ -34,11 +34,14 @@ use crate::excel_process::validate_workbook_path;
 mod digest;
 #[path = "excel_save_helper_shadow_files.rs"]
 mod files;
+#[path = "excel_save_helper_shadow_rollback.rs"]
+mod rollback;
 
 pub use digest::read_stable_workbook_file_sha256;
 use files::{
     derive_shadow_id, invalid_arguments, same_local_path, validate_request_id, validate_shadow_id,
 };
+pub(crate) use rollback::ExcelSaveHelperRollbackTarget;
 
 /// Maximum size of one workbook or save-helper shadow file.
 pub const MAX_SAVE_HELPER_SHADOW_BYTES: usize = 32 * 1024 * 1024;
@@ -49,6 +52,10 @@ pub const MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) fn validate_save_helper_request_id(request_id: &str) -> PlatformResult<()> {
     files::validate_request_id(request_id)
+}
+
+pub(crate) fn validate_save_helper_shadow_id(shadow_id: &str) -> PlatformResult<()> {
+    files::validate_shadow_id(shadow_id)
 }
 
 /// Path-free evidence for one verified pre-save shadow.
@@ -564,6 +571,10 @@ impl ExcelSaveHelperShadowStore {
 #[cfg(test)]
 #[path = "excel_save_helper_shadow_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "excel_save_helper_shadow_rollback_tests.rs"]
+mod rollback_tests;
 
 #[cfg(test)]
 #[path = "excel_save_helper_shadow_digest_tests.rs"]

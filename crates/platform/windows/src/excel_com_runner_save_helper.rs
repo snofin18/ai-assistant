@@ -24,11 +24,16 @@ use super::{
 #[path = "excel_com_runner_save_helper_scalar.rs"]
 mod scalar;
 
+#[path = "excel_com_runner_save_helper_rollback.rs"]
+mod rollback;
 #[path = "excel_com_runner_save_helper_scalar_save.rs"]
 mod scalar_save;
 #[path = "excel_com_runner_save_helper_scalar_save_backend.rs"]
 mod scalar_save_backend;
 
+pub use rollback::{
+    ExcelSaveHelperRollbackBackend, ExcelSaveHelperRollbackRequest, execute_save_helper_rollback,
+};
 pub use scalar::{ExcelSaveHelperScalar, ExcelSaveHelperScalarReadback};
 pub use scalar_save::{
     ExcelSaveHelperSaveRange, ExcelSaveHelperScalarSaveBackend, ExcelSaveHelperScalarSaveReceipt,

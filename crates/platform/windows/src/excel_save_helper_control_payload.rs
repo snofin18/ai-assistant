@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, Prefix};
 
-use assistant_platform_api::PlatformResult;
+use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
 use crate::cdp::{JsonValue, object, string, unsigned};
 
@@ -136,6 +136,10 @@ pub fn parse_control_payload(envelope: &ControlEnvelope) -> PlatformResult<Contr
         MessageKind::StartSession => parse_start_session(&envelope.payload),
         MessageKind::OpenWritable => parse_open_writable(&envelope.payload),
         MessageKind::ExecuteScalarSave => parse_execute_scalar_save(&envelope.payload),
+        MessageKind::Rollback => Err(PlatformError::new(
+            ErrorCode::CapabilityMissing,
+            "Excel save helper rollback executor is not wired",
+        )),
         _ => {
             let fields = envelope
                 .payload
