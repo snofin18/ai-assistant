@@ -32,7 +32,8 @@ mod scalar_save;
 mod scalar_save_backend;
 
 pub use rollback::{
-    ExcelSaveHelperRollbackBackend, ExcelSaveHelperRollbackRequest, execute_save_helper_rollback,
+    ExcelComRunnerSaveHelperRollbackBackend, ExcelSaveHelperRollbackBackend,
+    ExcelSaveHelperRollbackRequest, execute_save_helper_rollback,
 };
 pub use scalar::{ExcelSaveHelperScalar, ExcelSaveHelperScalarReadback};
 pub use scalar_save::{
@@ -515,3 +516,7 @@ mod runner_tests;
 #[cfg(test)]
 #[path = "excel_com_runner_save_helper_scalar_save_backend_tests.rs"]
 mod scalar_save_backend_tests;
+
+#[cfg(test)]
+#[path = "excel_com_runner_save_helper_rollback_backend_tests.rs"]
+mod rollback_backend_tests;

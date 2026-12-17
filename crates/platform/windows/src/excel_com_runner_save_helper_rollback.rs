@@ -1,14 +1,17 @@
-//! Private rollback core for the Excel save-helper transaction.
+//! Private rollback core and COM runner adapter for the Excel save-helper transaction.
 //!
 //! Responsibilities:
 //! - validate receipt-bound rollback evidence before any backend action;
 //! - verify post-save metadata/stable file digest and retained shadow before closing Excel;
 //! - revalidate after close, restore shadow bytes with verified backup replacement, then
 //!   cleanup the shadow only after the restored digest matches the pre-save digest.
+//! - map the narrow rollback backend onto owned `ExcelComRunner` and workbook slots.
 //!
 //! Boundaries:
-//! - no real COM/Excel adapter in this module, no control loop, journal, or JSON wire shape;
-//! - no user-file overwrite after drift, no silent shadow deletion, no Tool surface.
+//! - no workbook open/save, process ownership creation, control loop, journal, or JSON wire
+//!   shape;
+//! - no user-file overwrite after drift, no silent shadow deletion, no Tool surface;
+//! - adapter never restores files or cleans shadows; the core remains the sole owner.
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,6 +24,8 @@ use crate::excel_save_helper_shadow::{
     read_stable_workbook_file_sha256, validate_save_helper_request_id,
     validate_save_helper_shadow_id,
 };
+
+use super::super::{ExcelComRunner, ExcelWorkbookHandle};
 
 /// Private rollback request derived from one validated save receipt.
 #[doc(hidden)]
@@ -53,6 +58,117 @@ pub trait ExcelSaveHelperRollbackBackend {
 
     /// Closes the owned workbook and Excel so the restored file can be replaced safely.
     fn close_for_rollback(&mut self) -> PlatformResult<()>;
+}
+
+/// Private COM runner backend for one rollback attempt over already-owned slots.
+///
+/// The backend never creates ownership. It validates the existing runner/workbook pair,
+/// reads metadata through the runner, and consumes both slots only after path binding has
+/// passed and close has begun. Pre-close failures leave both slots intact.
+#[doc(hidden)]
+pub struct ExcelComRunnerSaveHelperRollbackBackend<'a> {
+    runner: &'a mut Option<ExcelComRunner>,
+    workbook: &'a mut Option<ExcelWorkbookHandle>,
+    expected_workbook_path: &'a str,
+    cleanup_incident: bool,
+}
+
+impl<'a> ExcelComRunnerSaveHelperRollbackBackend<'a> {
+    /// Binds one rollback attempt to the currently owned runner/workbook slots.
+    #[doc(hidden)]
+    pub const fn new(
+        runner: &'a mut Option<ExcelComRunner>,
+        workbook: &'a mut Option<ExcelWorkbookHandle>,
+        expected_workbook_path: &'a str,
+    ) -> Self {
+        Self {
+            runner,
+            workbook,
+            expected_workbook_path,
+            cleanup_incident: false,
+        }
+    }
+
+    /// Takes whether a close/shutdown attempt failed and may have left Excel alive.
+    #[doc(hidden)]
+    pub const fn take_cleanup_incident(&mut self) -> bool {
+        core::mem::replace(&mut self.cleanup_incident, false)
+    }
+
+    fn owned_slots(&self) -> PlatformResult<(&ExcelComRunner, &ExcelWorkbookHandle)> {
+        let runner = self.runner.as_ref().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save-helper rollback backend has no owned COM runner",
+            )
+        })?;
+        let workbook = self.workbook.as_ref().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save-helper rollback backend has no owned workbook handle",
+            )
+        })?;
+        Ok((runner, workbook))
+    }
+
+    fn verify_path_binding(&self) -> PlatformResult<(&ExcelComRunner, &ExcelWorkbookHandle)> {
+        let (runner, workbook) = self.owned_slots()?;
+        let actual_path = workbook.canonical_path().to_str().ok_or_else(|| {
+            backend_verify_failed(
+                "owned Excel workbook handle path is not UTF-8 and cannot match rollback",
+            )
+        })?;
+        if actual_path != self.expected_workbook_path {
+            return Err(backend_verify_failed(
+                "owned Excel workbook handle path does not match the rollback request",
+            ));
+        }
+        Ok((runner, workbook))
+    }
+}
+
+impl ExcelSaveHelperRollbackBackend for ExcelComRunnerSaveHelperRollbackBackend<'_> {
+    fn verify_owned_excel_identity(&mut self) -> PlatformResult<()> {
+        let (runner, workbook) = self.verify_path_binding()?;
+        runner.verify_ownership(workbook)
+    }
+
+    fn workbook_fingerprint(&mut self) -> PlatformResult<String> {
+        let (runner, workbook) = self.verify_path_binding()?;
+        runner.fingerprint_workbook(workbook)
+    }
+
+    fn close_for_rollback(&mut self) -> PlatformResult<()> {
+        self.verify_path_binding()?;
+        let mut runner = self.runner.take().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save-helper rollback backend lost its owned COM runner before close",
+            )
+        })?;
+        let workbook = self.workbook.take().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save-helper rollback backend lost its owned workbook before close",
+            )
+        })?;
+        let close_result = runner.close_workbook(&workbook);
+        let shutdown_result = runner.shutdown();
+        let result = match (close_result, shutdown_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(close_error), Err(shutdown_error)) => Err(PlatformError::new(
+                ErrorCode::Fatal,
+                format!(
+                    "Excel save-helper rollback close failed: {close_error}; shutdown also failed: {shutdown_error}"
+                ),
+            )),
+        };
+        if result.is_err() {
+            self.cleanup_incident = true;
+        }
+        result
+    }
 }
 
 /// Executes one verified save-helper rollback in the fixed rollback evidence order.
@@ -155,6 +271,10 @@ fn invalid_rollback(message: impl Into<String>) -> PlatformError {
 }
 
 fn verify_failed(message: impl Into<String>) -> PlatformError {
+    PlatformError::new(ErrorCode::VerifyFailed, message)
+}
+
+fn backend_verify_failed(message: impl Into<String>) -> PlatformError {
     PlatformError::new(ErrorCode::VerifyFailed, message)
 }
 

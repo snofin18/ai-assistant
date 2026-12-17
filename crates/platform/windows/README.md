@@ -261,6 +261,15 @@
   `cleanup_verified`。`rollback` payload 在 runtime 未接线前显式返回
   `CapabilityMissing`，不推进 phase/journal；真实 COM rollback backend、ControlSession/
   helper binary 接线、ToolBus 与 production surface 仍在后续卡关闭。
+- **Excel save-helper COM rollback backend is private**（TASK-465 / ADR-0120）：
+  doc-hidden `ExcelComRunnerSaveHelperRollbackBackend` 绑定现有 owned runner/workbook
+  slots 与期望 canonical path；前置路径/ownership/fingerprint 失败不消费 slots 并在 COM
+  前 fail-closed；`close_for_rollback` 取出 runner/workbook 后无论 `close_workbook` 成败
+  都执行 `shutdown`，保留主 typed error，双失败合成 `Fatal`，并将 close/shutdown 失败
+  暴露为 cleanup incident。真实临时 workbook/shadow + `ExcelComRunner::spawn` fake COM
+  8 项后端测试覆盖成功恢复/slots 消费、path mismatch、缺槽位、ownership/fingerprint
+  失败、close 单/双失败与 quit 失败证据保留；不改 ControlSession/runtime/binary 或
+  production surface，不启动真实 Excel。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
