@@ -1,6 +1,6 @@
 # TASK-464 Excel save-helper rollback core
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper rollback core
 
 ---
@@ -187,6 +187,11 @@ rollback recipe、recovery registration 与 assembly 均未改动；未启动真
   修复后追加 P2（publish 后目标漂移时回退会误删目标）；已改为先验证 owned digest
   再允许删除并补目标漂移/owned failure/backup copy 回归，最终复核
   **No findings（P0–P3）**。
+- Done evidence：实现 PR #1124 final checks 22/22 completed（21 success + 1 skipped，
+  0 failed；push run `49972511039`、pull_request run `49972517520`），merge
+  `601fb2d2349f249e5fe3152e4548002ee7fb8f86`；post-merge main CI `49974329572`
+  success（10 success + 1 skipped，0 failed）。PR 首轮 Linux 非 canonical 路径与次轮 Windows
+  8.3 短临时路径夹具假设分别由测试专用提交 `0363dc8` / `9179b98` 修正，产品实现未变。
 
 ### 4. DoD 逐条核对
 
@@ -196,7 +201,8 @@ rollback recipe、recovery registration 与 assembly 均未改动；未启动真
   backup copy fallback 保留冲突。
 - [x] `rollback` payload 在无 executor 时明确 `CapabilityMissing`，phase/journal 不推进。
 - [x] 新真实临时文件/fake backend 测试、package/workspace、三平台 clippy、fmt 与治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成。
+- [x] PR/CI/merge/post-merge main CI 完成（PR #1124 / merge `601fb2d` / main CI
+  `49974329572`）。
 
 ### 5. 偏差
 
