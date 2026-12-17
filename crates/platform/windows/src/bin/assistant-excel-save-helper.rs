@@ -26,9 +26,29 @@ use std::process::ExitCode;
 #[cfg(windows)]
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 #[cfg(windows)]
-use assistant_platform_windows::excel_com_runner::{ExcelComRunner, ExcelWorkbookHandle};
+use assistant_platform_windows::excel_com_runner::save_helper::{
+    ExcelHelperRangeSelector, ExcelSaveHelperScalar, ExcelSaveHelperScalarSaveRequest,
+    encode_excel_save_helper_save_receipt_json,
+};
 #[cfg(windows)]
-use excel_save_helper_control::{ExcelIdentity, WritableWorkbookOpen};
+use assistant_platform_windows::excel_com_runner::{
+    ExcelComRunner, ExcelNamedRangeScope, ExcelWorkbookHandle, ExcelWorksheetSelector,
+};
+#[cfg(windows)]
+use assistant_platform_windows::excel_save_helper_shadow::{
+    ExcelSaveHelperShadowStore, MAX_SAVE_HELPER_SHADOW_BYTES, MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT,
+};
+#[cfg(windows)]
+use excel_save_helper_control::payload::{
+    ExecuteScalarSavePayload, ScalarSaveNamedRangeScope, ScalarSaveSelector, ScalarSaveValue,
+    ScalarSaveWorksheetSelector,
+};
+#[cfg(windows)]
+use excel_save_helper_control::{
+    ExcelIdentity, ExcelSaveHelperRuntime, ScalarSaveExecutor, WritableWorkbookOpen,
+};
+#[cfg(windows)]
+use std::time::Duration;
 #[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 #[cfg(windows)]
@@ -186,23 +206,27 @@ impl Drop for ExcelKillOnCloseJob {
 }
 
 #[cfg(windows)]
-struct WindowsWritableWorkbookOpen {
+struct WindowsExcelSaveHelperRuntime {
     runner: Option<ExcelComRunner>,
     workbook: Option<ExcelWorkbookHandle>,
     mutex: Option<HelperOpenMutex>,
     process_job: Option<ExcelKillOnCloseJob>,
     cleanup_incident: bool,
+    shadows: ExcelSaveHelperShadowStore,
+    post_save_digest_timeout: Duration,
 }
 
 #[cfg(windows)]
-impl WindowsWritableWorkbookOpen {
-    const fn new() -> Self {
+impl WindowsExcelSaveHelperRuntime {
+    const fn new(shadows: ExcelSaveHelperShadowStore, post_save_digest_timeout: Duration) -> Self {
         Self {
             runner: None,
             workbook: None,
             mutex: None,
             process_job: None,
             cleanup_incident: false,
+            shadows,
+            post_save_digest_timeout,
         }
     }
 
@@ -233,7 +257,7 @@ impl WindowsWritableWorkbookOpen {
 }
 
 #[cfg(windows)]
-impl WritableWorkbookOpen for WindowsWritableWorkbookOpen {
+impl WritableWorkbookOpen for WindowsExcelSaveHelperRuntime {
     fn open_writable(&mut self, workbook_path: &std::path::Path) -> PlatformResult<ExcelIdentity> {
         if self.runner.is_some() || self.workbook.is_some() {
             return Err(PlatformError::new(
@@ -241,6 +265,7 @@ impl WritableWorkbookOpen for WindowsWritableWorkbookOpen {
                 "Excel save helper already owns a writable-open attempt",
             ));
         }
+        validate_canonical_helper_workbook_path(workbook_path)?;
         let path_lease = ExcelComRunner::lease_writable_open_path_for_save_helper(workbook_path)?;
         match self.try_open(workbook_path) {
             Ok(identity) => {
@@ -299,7 +324,145 @@ impl WritableWorkbookOpen for WindowsWritableWorkbookOpen {
 }
 
 #[cfg(windows)]
-impl Drop for WindowsWritableWorkbookOpen {
+impl ScalarSaveExecutor for WindowsExcelSaveHelperRuntime {
+    fn execute_scalar_save(
+        &mut self,
+        request_id: &str,
+        request: &ExecuteScalarSavePayload<'_>,
+        excel_identity: &ExcelIdentity,
+    ) -> PlatformResult<String> {
+        let request = translate_scalar_save_request(request)?;
+        let runner = self.runner.as_ref().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save helper has no owned COM runner for scalar save",
+            )
+        })?;
+        let workbook = self.workbook.as_ref().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save helper has no owned workbook handle for scalar save",
+            )
+        })?;
+        let owned = workbook.owned_process();
+        verify_control_excel_identity(
+            excel_identity,
+            owned.process_id(),
+            owned.start_time_100ns(),
+            owned.executable_path(),
+        )?;
+        let receipt = runner.execute_save_helper_scalar_save_for_helper(
+            request_id,
+            &request,
+            workbook,
+            &mut self.shadows,
+            self.post_save_digest_timeout,
+        )?;
+        Ok(encode_excel_save_helper_save_receipt_json(&receipt))
+    }
+}
+
+#[cfg(windows)]
+fn translate_scalar_save_request(
+    request: &ExecuteScalarSavePayload<'_>,
+) -> PlatformResult<ExcelSaveHelperScalarSaveRequest> {
+    let selector = match &request.selector {
+        ScalarSaveSelector::NamedRange { name, scope } => ExcelHelperRangeSelector::NamedRange {
+            name: (*name).to_owned(),
+            scope: match scope {
+                ScalarSaveNamedRangeScope::Workbook => ExcelNamedRangeScope::Workbook,
+                ScalarSaveNamedRangeScope::Worksheet(value) => {
+                    ExcelNamedRangeScope::Worksheet((*value).to_owned())
+                }
+            },
+        },
+        ScalarSaveSelector::A1 {
+            worksheet,
+            start_row,
+            start_column,
+            end_row,
+            end_column,
+        } => ExcelHelperRangeSelector::A1 {
+            worksheet: match worksheet {
+                ScalarSaveWorksheetSelector::Name(value) => {
+                    ExcelWorksheetSelector::Name((*value).to_owned())
+                }
+                ScalarSaveWorksheetSelector::Ordinal(value) => {
+                    ExcelWorksheetSelector::Ordinal(*value)
+                }
+            },
+            start_row: *start_row,
+            start_column: *start_column,
+            end_row: *end_row,
+            end_column: *end_column,
+        },
+    };
+    let scalar = match &request.scalar {
+        ScalarSaveValue::Blank => ExcelSaveHelperScalar::Blank,
+        ScalarSaveValue::Boolean(value) => ExcelSaveHelperScalar::Boolean(*value),
+        ScalarSaveValue::Number(value) => ExcelSaveHelperScalar::Number(*value),
+        ScalarSaveValue::Text(value) => ExcelSaveHelperScalar::Text((*value).to_owned()),
+    };
+    let translated =
+        ExcelSaveHelperScalarSaveRequest::new(request.workbook_path.to_owned(), selector, scalar)?;
+    if translated.workbook_path() != request.workbook_path {
+        return Err(PlatformError::new(
+            ErrorCode::ToolInvalidArgs,
+            "Excel save-helper workbook path must already be canonical",
+        ));
+    }
+    Ok(translated)
+}
+
+#[cfg(windows)]
+fn validate_canonical_helper_workbook_path(path: &std::path::Path) -> PlatformResult<()> {
+    let canonical = std::fs::canonicalize(path).map_err(|error| {
+        let code = match error.kind() {
+            std::io::ErrorKind::NotFound => ErrorCode::TargetNotFound,
+            std::io::ErrorKind::PermissionDenied => ErrorCode::PlatformPermission,
+            _ => ErrorCode::ToolInvalidArgs,
+        };
+        PlatformError::new(
+            code,
+            format!("canonicalize Excel save-helper workbook path failed: {error}"),
+        )
+    })?;
+    let canonical_text = canonical.to_string_lossy();
+    let canonical = canonical_text
+        .strip_prefix(r"\\?\")
+        .map_or_else(|| canonical.clone(), std::path::PathBuf::from);
+    if canonical.as_os_str() != path.as_os_str() {
+        return Err(PlatformError::new(
+            ErrorCode::ToolInvalidArgs,
+            "Excel save-helper workbook path must already be canonical",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verify_control_excel_identity(
+    expected: &ExcelIdentity,
+    actual_process_id: u32,
+    actual_start_time_100ns: u64,
+    actual_executable_path: &str,
+) -> PlatformResult<()> {
+    if expected.process_id != actual_process_id
+        || expected.start_time_100ns != actual_start_time_100ns
+        || !expected
+            .executable_path
+            .eq_ignore_ascii_case(actual_executable_path)
+    {
+        return Err(PlatformError::new(
+            ErrorCode::TargetNotFound,
+            "Excel save helper control Excel identity drifted from owned process",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+impl Drop for WindowsExcelSaveHelperRuntime {
     fn drop(&mut self) {
         if self.cleanup_open().is_err() {
             // Drop is the final best-effort cleanup path.
@@ -309,9 +472,29 @@ impl Drop for WindowsWritableWorkbookOpen {
 
 #[cfg(windows)]
 fn main() -> ExitCode {
-    match excel_save_helper_server::run_from_cli_with_writable_open(
+    match excel_save_helper_server::run_from_cli_with_runtime(
         std::env::args_os().skip(1),
-        Box::new(WindowsWritableWorkbookOpen::new()),
+        |options| {
+            let shadows = ExcelSaveHelperShadowStore::open(
+                &options.shadow_root,
+                MAX_SAVE_HELPER_SHADOW_BYTES,
+            )
+            .map_err(|error| match error.code() {
+                ErrorCode::ToolInvalidArgs => {
+                    excel_save_helper_server::HelperServerError::InvalidArguments
+                }
+                _ => excel_save_helper_server::HelperServerError::CleanupIncident,
+            })?;
+            excel_save_helper_server::ensure_roots_are_disjoint(
+                &options.journal_root,
+                &options.shadow_root,
+            )
+            .map_err(|_| excel_save_helper_server::HelperServerError::InvalidArguments)?;
+            let runtime: Box<dyn ExcelSaveHelperRuntime> = Box::new(
+                WindowsExcelSaveHelperRuntime::new(shadows, MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT),
+            );
+            Ok(runtime)
+        },
     ) {
         Ok(()) => ExitCode::from(excel_save_helper_server::HelperExitCode::Success.status()),
         Err(error) => ExitCode::from(error.exit_code().status()),
@@ -321,4 +504,293 @@ fn main() -> ExitCode {
 #[cfg(not(windows))]
 fn main() -> ExitCode {
     ExitCode::from(78)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
+
+    struct TestRoot {
+        path: PathBuf,
+    }
+
+    impl TestRoot {
+        fn new() -> PlatformResult<Self> {
+            let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "assistant-task463-runtime-{}-{sequence}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).map_err(|error| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("create runtime test root failed: {error}"),
+                )
+            })?;
+            Ok(Self { path })
+        }
+
+        fn workbook_path(&self) -> PlatformResult<PathBuf> {
+            let path = self.path.join("workbook.xlsx");
+            fs::write(&path, b"task463-workbook").map_err(|error| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("write runtime test workbook failed: {error}"),
+                )
+            })?;
+            let canonical = fs::canonicalize(&path).map_err(|error| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("canonicalize runtime test workbook failed: {error}"),
+                )
+            })?;
+            let canonical_text = canonical.to_string_lossy();
+            Ok(canonical_text
+                .strip_prefix(r"\\?\")
+                .map_or_else(|| canonical.clone(), PathBuf::from))
+        }
+    }
+
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            if fs::remove_dir_all(&self.path).is_err() {
+                // Test root cleanup is best effort after the assertion result is fixed.
+            }
+        }
+    }
+
+    fn test_identity() -> ExcelIdentity {
+        ExcelIdentity {
+            process_id: 7,
+            start_time_100ns: 11,
+            executable_path: r"C:\Program Files\Microsoft Office\EXCEL.EXE".to_owned(),
+        }
+    }
+
+    #[test]
+    fn test_runtime_translates_a1_and_named_range_scalar_requests() -> PlatformResult<()> {
+        let root = TestRoot::new()?;
+        let workbook = root.workbook_path()?;
+        let workbook_text = workbook.to_string_lossy().into_owned();
+
+        let a1 = ExecuteScalarSavePayload {
+            workbook_path: &workbook_text,
+            selector: ScalarSaveSelector::A1 {
+                worksheet: ScalarSaveWorksheetSelector::Ordinal(2),
+                start_row: 1,
+                start_column: 2,
+                end_row: 3,
+                end_column: 2,
+            },
+            scalar: ScalarSaveValue::Number(42.5),
+        };
+        let translated_a1 = translate_scalar_save_request(&a1)?;
+        assert_eq!(translated_a1.workbook_path(), workbook_text);
+        assert!(matches!(
+            translated_a1.selector(),
+            ExcelHelperRangeSelector::A1 {
+                worksheet: ExcelWorksheetSelector::Ordinal(2),
+                start_row: 1,
+                start_column: 2,
+                end_row: 3,
+                end_column: 2,
+            }
+        ));
+        assert!(matches!(
+            translated_a1.scalar(),
+            ExcelSaveHelperScalar::Number(value) if (*value - 42.5).abs() < 1.0e-9
+        ));
+
+        let named = ExecuteScalarSavePayload {
+            workbook_path: &workbook_text,
+            selector: ScalarSaveSelector::NamedRange {
+                name: "InputCell",
+                scope: ScalarSaveNamedRangeScope::Worksheet("Sheet 1"),
+            },
+            scalar: ScalarSaveValue::Text("verified"),
+        };
+        let translated_named = translate_scalar_save_request(&named)?;
+        assert!(matches!(
+            translated_named.selector(),
+            ExcelHelperRangeSelector::NamedRange {
+                name,
+                scope: ExcelNamedRangeScope::Worksheet(sheet),
+            } if name == "InputCell" && sheet == "Sheet 1"
+        ));
+        assert!(matches!(
+            translated_named.scalar(),
+            ExcelSaveHelperScalar::Text(value) if value == "verified"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn test_runtime_control_identity_drift_is_target_not_found() -> PlatformResult<()> {
+        let expected = test_identity();
+        if verify_control_excel_identity(
+            &expected,
+            expected.process_id,
+            expected.start_time_100ns,
+            &expected.executable_path.to_ascii_lowercase(),
+        )
+        .is_err()
+        {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "matching control identity was rejected",
+            ));
+        }
+        let error = match verify_control_excel_identity(
+            &expected,
+            expected.process_id,
+            expected.start_time_100ns.saturating_add(1),
+            &expected.executable_path,
+        ) {
+            Ok(()) => {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    "stale control identity unexpectedly passed",
+                ));
+            }
+            Err(error) => error,
+        };
+        assert_eq!(error.code(), ErrorCode::TargetNotFound);
+        Ok(())
+    }
+
+    #[test]
+    fn test_runtime_scalar_save_without_open_fails_before_com() -> PlatformResult<()> {
+        let root = TestRoot::new()?;
+        let shadow_root = root.path.join("shadows");
+        let shadows = ExcelSaveHelperShadowStore::open(&shadow_root, MAX_SAVE_HELPER_SHADOW_BYTES)?;
+        let mut runtime =
+            WindowsExcelSaveHelperRuntime::new(shadows, MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT);
+        let workbook_text = root.workbook_path()?.to_string_lossy().into_owned();
+        let request = ExecuteScalarSavePayload {
+            workbook_path: &workbook_text,
+            selector: ScalarSaveSelector::A1 {
+                worksheet: ScalarSaveWorksheetSelector::Ordinal(1),
+                start_row: 1,
+                start_column: 1,
+                end_row: 1,
+                end_column: 1,
+            },
+            scalar: ScalarSaveValue::Blank,
+        };
+        let Err(error) = runtime.execute_scalar_save("task463-no-open", &request, &test_identity())
+        else {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "unopened runtime unexpectedly accepted scalar save",
+            ));
+        };
+        assert_eq!(error.code(), ErrorCode::TargetNotFound);
+        assert!(error.message().contains("no owned COM runner"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_runtime_rejects_noncanonical_workbook_paths_before_com() -> PlatformResult<()> {
+        let root = TestRoot::new()?;
+        let shadow_root = root.path.join("shadows");
+        let shadows = ExcelSaveHelperShadowStore::open(&shadow_root, MAX_SAVE_HELPER_SHADOW_BYTES)?;
+        let mut runtime =
+            WindowsExcelSaveHelperRuntime::new(shadows, MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT);
+        let canonical = root.workbook_path()?;
+        let noncanonical = canonical.to_string_lossy().replace('\\', "/");
+
+        let Err(open_error) = runtime.open_writable(Path::new(&noncanonical)) else {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "noncanonical workbook path unexpectedly opened",
+            ));
+        };
+        assert_eq!(open_error.code(), ErrorCode::ToolInvalidArgs);
+        assert!(runtime.runner.is_none());
+        assert!(runtime.workbook.is_none());
+
+        let request = ExecuteScalarSavePayload {
+            workbook_path: &noncanonical,
+            selector: ScalarSaveSelector::A1 {
+                worksheet: ScalarSaveWorksheetSelector::Ordinal(1),
+                start_row: 1,
+                start_column: 1,
+                end_row: 1,
+                end_column: 1,
+            },
+            scalar: ScalarSaveValue::Blank,
+        };
+        let Err(save_error) =
+            runtime.execute_scalar_save("task463-noncanonical", &request, &test_identity())
+        else {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "noncanonical scalar-save path unexpectedly passed",
+            ));
+        };
+        assert_eq!(save_error.code(), ErrorCode::ToolInvalidArgs);
+        Ok(())
+    }
+
+    struct LegacyWritableOpen;
+
+    impl WritableWorkbookOpen for LegacyWritableOpen {
+        fn open_writable(&mut self, _workbook_path: &Path) -> PlatformResult<ExcelIdentity> {
+            Err(PlatformError::new(
+                ErrorCode::CapabilityMissing,
+                "legacy test opener does not own Excel",
+            ))
+        }
+
+        fn cleanup_open(&mut self) -> PlatformResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_legacy_writable_open_entrypoint_remains_fail_closed() -> PlatformResult<()> {
+        let invalid = excel_save_helper_server::run_from_cli_with_writable_open(
+            vec![OsString::from("--run")],
+            Box::new(LegacyWritableOpen),
+        );
+        assert!(matches!(
+            invalid,
+            Err(excel_save_helper_server::HelperServerError::InvalidArguments)
+        ));
+
+        let root = TestRoot::new()?;
+        let journal_root = root.path.join("journals");
+        fs::create_dir(&journal_root).map_err(|error| {
+            PlatformError::new(
+                ErrorCode::Fatal,
+                format!("create legacy journal root failed: {error}"),
+            )
+        })?;
+        let shadow_root = root.path.join("shadows");
+        let options = excel_save_helper_server::HelperOptions::new(
+            "assistant-task463-legacy".to_owned(),
+            "TASK463_TOKEN".to_owned(),
+            r"C:\host.exe".to_owned(),
+            journal_root,
+            shadow_root,
+            Duration::from_secs(1),
+        )
+        .map_err(|_| PlatformError::new(ErrorCode::Fatal, "legacy helper options were invalid"))?;
+        let outcome = excel_save_helper_server::serve_once_with_writable_open(
+            &options,
+            "invalid-token",
+            Box::new(LegacyWritableOpen),
+        );
+        assert!(matches!(
+            outcome,
+            Err(excel_save_helper_server::HelperServerError::InvalidAuthenticationToken)
+        ));
+        Ok(())
+    }
 }

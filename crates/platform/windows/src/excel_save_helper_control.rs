@@ -26,6 +26,8 @@ use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 #[cfg(test)]
 use crate::cdp::empty_object;
 use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
+#[cfg(test)]
+use crate::excel_save_helper_server::paired_excel_save_helper_runtime as pair_runtime;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -41,7 +43,7 @@ const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
 #[path = "excel_save_helper_control_journal.rs"]
 mod journal;
 #[path = "excel_save_helper_control_payload.rs"]
-mod payload;
+pub mod payload;
 #[path = "excel_save_helper_control_receipt.rs"]
 mod receipt;
 #[path = "excel_save_helper_control_response.rs"]
@@ -81,13 +83,8 @@ pub trait WritableWorkbookOpen {
     }
 }
 
-/// Closed execution gate for one helper-owned scalar save.
-///
-/// Implementations must return `Ok` only after the complete ADR-0120 save and
-/// evidence sequence succeeds. The current helper has no production executor;
-/// therefore its implementation returns `CapabilityMissing` without touching
-/// Excel. Returning `Ok` before Save, readback, stable file digest, shadow
-/// equality, and post fingerprint ultimately succeed is a contract violation.
+/// Closed execution gate for one helper-owned scalar save; implements ADR-0120
+/// save/evidence ordering with real COM in the helper or fail-closed tests.
 pub trait ScalarSaveExecutor {
     /// Executes and verifies one already parsed scalar-save request and returns
     /// the exact ADR-0120 D3 receipt JSON object for `request_id`.
@@ -104,9 +101,14 @@ pub trait ScalarSaveExecutor {
     ) -> PlatformResult<String>;
 }
 
-/// Fail-closed executor used until the real isolated COM save pipeline is wired.
+/// Combined private runtime port injected into one helper control session.
+pub trait ExcelSaveHelperRuntime: WritableWorkbookOpen + ScalarSaveExecutor {}
+impl<T> ExcelSaveHelperRuntime for T where T: WritableWorkbookOpen + ScalarSaveExecutor {}
+/// Fail-closed executor for legacy/test entries without the real COM adapter.
+#[cfg(test)]
 pub struct UnavailableScalarSaveExecutor;
 
+#[cfg(test)]
 impl ScalarSaveExecutor for UnavailableScalarSaveExecutor {
     fn execute_scalar_save(
         &mut self,
@@ -429,8 +431,7 @@ pub struct ControlSession {
     trusted_helper_identity: HelperIdentity,
     bound_session: Option<BoundSession>,
     excel_identity: Option<ExcelIdentity>,
-    writable_open: Box<dyn WritableWorkbookOpen>,
-    scalar_save: Box<dyn ScalarSaveExecutor>,
+    runtime: Box<dyn ExcelSaveHelperRuntime>,
     open_writable_attempted: bool,
     control_closed: bool,
     cleanup_incident: bool,
@@ -440,11 +441,23 @@ pub struct ControlSession {
 }
 
 impl ControlSession {
+    #[cfg(test)]
     fn new(
         trusted_helper_identity: HelperIdentity,
         journal: PhaseJournalStore,
         writable_open: Box<dyn WritableWorkbookOpen>,
         scalar_save: Box<dyn ScalarSaveExecutor>,
+    ) -> PlatformResult<Self> {
+        Self::new_with_runtime(
+            trusted_helper_identity,
+            journal,
+            pair_runtime(writable_open, scalar_save),
+        )
+    }
+    fn new_with_runtime(
+        trusted_helper_identity: HelperIdentity,
+        journal: PhaseJournalStore,
+        runtime: Box<dyn ExcelSaveHelperRuntime>,
     ) -> PlatformResult<Self> {
         trusted_helper_identity.validate()?;
         Ok(Self {
@@ -452,8 +465,7 @@ impl ControlSession {
             trusted_helper_identity,
             bound_session: None,
             excel_identity: None,
-            writable_open,
-            scalar_save,
+            runtime,
             open_writable_attempted: false,
             control_closed: false,
             cleanup_incident: false,
@@ -463,10 +475,11 @@ impl ControlSession {
         })
     }
 
-    pub(super) fn new_for_process(
+    /// Creates a process-owned session around the injected private runtime.
+    pub fn new_for_process_with_runtime(
         pipe_nonce: String,
         journal_root: PathBuf,
-        writable_open: Box<dyn WritableWorkbookOpen>,
+        runtime: Box<dyn ExcelSaveHelperRuntime>,
     ) -> PlatformResult<Self> {
         let identity = HelperIdentity {
             process_id: std::process::id(),
@@ -482,12 +495,7 @@ impl ControlSession {
                 .into_owned(),
             pipe_nonce,
         };
-        Self::new(
-            identity,
-            PhaseJournalStore::new(journal_root)?,
-            writable_open,
-            Box::new(UnavailableScalarSaveExecutor),
-        )
+        Self::new_with_runtime(identity, PhaseJournalStore::new(journal_root)?, runtime)
     }
 
     fn validate_request_sequence(&self, envelope: &ControlEnvelope) -> PlatformResult<()> {
@@ -608,15 +616,15 @@ impl ControlSession {
             return Ok(None);
         }
         let workbook_path = self.open_writable_path(payload)?.to_owned();
-        let excel_identity = match self.writable_open.open_writable(Path::new(&workbook_path)) {
+        let excel_identity = match self.runtime.open_writable(Path::new(&workbook_path)) {
             Ok(excel_identity) => excel_identity,
             Err(error) => {
-                self.cleanup_incident = self.writable_open.take_cleanup_incident();
+                self.cleanup_incident = self.runtime.take_cleanup_incident();
                 return Err(error);
             }
         };
         if let Err(error) = excel_identity.validate() {
-            return match self.writable_open.cleanup_open() {
+            return match self.runtime.cleanup_open() {
                 Ok(()) => Err(error),
                 Err(cleanup_error) => {
                     self.cleanup_incident = true;
@@ -647,7 +655,7 @@ impl ControlSession {
         let excel_identity = self.excel_identity.as_ref().ok_or_else(|| {
             control_invalid("Excel save helper execute_scalar_save has no Excel identity")
         })?;
-        self.scalar_save
+        self.runtime
             .execute_scalar_save(request_id, request, excel_identity)
             .map(Some)
     }
@@ -717,7 +725,7 @@ impl ControlSession {
         }
         if let Some(error) = publish_error {
             if opened_writable.is_some()
-                && let Err(cleanup_error) = self.writable_open.cleanup_open()
+                && let Err(cleanup_error) = self.runtime.cleanup_open()
             {
                 self.cleanup_incident = true;
                 return Err(PlatformError::new(
@@ -757,7 +765,7 @@ impl ControlSession {
         if self.phase != Phase::Writing || self.excel_identity.is_none() {
             return Ok(());
         }
-        match self.writable_open.cleanup_open() {
+        match self.runtime.cleanup_open() {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.cleanup_incident = true;

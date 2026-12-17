@@ -169,13 +169,13 @@
   `operation/workbook_path/selector/scalar`，覆盖 scoped named range、A1 name/ordinal、
   1-based Excel bounds、4096-cell、255-byte names、finite number 与非公式 text。payload
   workbook path 在相位推进前与 `start_session` 逐字绑定；失败不发布 journal。named range
-  的实际 COM bounds、scalar 写入、shadow、Save、readback、digest 与 receipt 仍未实现。
+  的实际 COM bounds、scalar 写入、shadow、Save、readback、digest 与 receipt 已由
+  TASK-457..461 分步落地，helper runtime 装配由 TASK-463 完成。
 - **Excel save-helper scalar save 现在有显式执行门**（TASK-455）：`ControlSession` 只有在
-  private `ScalarSaveExecutor` 返回成功后才会从 `writing` 进入 `saved`。当前实际 helper
-  注入 `UnavailableScalarSaveExecutor`，因此合法 `execute_scalar_save` 明确返回
-  `CapabilityMissing`，保持原 phase、journal 与 request-id 窗口；不会再出现未执行 Save
-  却返回 accepted/saved 的伪成功。真实 executor、COM save、readback、digest、shadow 与
-  receipt 仍归后续卡。
+  private `ScalarSaveExecutor` 返回成功后才会从 `writing` 进入 `saved`。该门最初由
+  `UnavailableScalarSaveExecutor` 提供 fail-closed 默认；TASK-463 起真实 helper binary
+  注入共享 COM runtime，旧兼容/测试入口仍保持 unavailable。失败保持原 phase、journal 与
+  request-id 窗口，不会出现未执行 Save 却返回 accepted/saved 的伪成功。
 - **Excel save-helper scoped range resolution bridge**（TASK-456 / ADR-0120）：
   `ExcelComRunner` 新增 `#[doc(hidden)]` 的
   `resolve_save_helper_range_for_helper`。它只接受 A1 或带必填 scope 的 named range，
@@ -183,7 +183,7 @@
   `RefersToRange`，要求 single rectangular area，并按实际 Row/Column/Rows/Columns 返回
   canonical worksheet、`$A$1`/`$A$1:$B$2`、bounds 与 `<=4096` cell count。该桥不写
   `Value2`、不 Calculate/Save、不创建 shadow/digest/receipt 或模型可见 Tool；真实
-  scalar-save executor 仍未装配。
+  scalar-save executor 的接线由 TASK-463 完成。
 - **Excel save-helper shadow and stable file digest evidence**（TASK-457 / ADR-0120）：
   doc-hidden private store 只接受 helper 显式本地空 root，捕获 `<=32 MiB` 的 canonical
   `.xlsx` 影子副本，强制 8 个 active shadow 与配置字节预算，以 create-new/sync 发布并
@@ -236,6 +236,19 @@
   phase/control-closed response 不携带 receipt；失败在 phase/journal 前返回
   `VerifyFailed`。本卡未接真实 `WindowsWritableWorkbookOpen`/executor/CLI shadow-root，
   不启动真实 Excel，production surface 继续关闭。
+- **Excel save-helper private runtime 已接入真实 COM scalar-save**（TASK-463 / ADR-0120）：
+  `ExcelSaveHelperRuntime` 将 `WritableWorkbookOpen` 与 `ScalarSaveExecutor` 合并为单一
+  runtime；真实 `assistant-excel-save-helper` 持有同一 `ExcelComRunner`、workbook handle、
+  mutex、kill-on-close job 与 `ExcelSaveHelperShadowStore`。`open_writable` 在 path lease /
+  Excel 创建前要求原始 workbook path 已 canonical；`execute_scalar_save` 在 COM 前再次
+  canonical 校验、比对 control identity 与 owned handle，再把 typed payload 转为
+  TASK-459 request，执行 3 秒稳定 post-save digest 并以 TASK-461 encoder 返回 exact
+  receipt JSON。CLI 新增必需 `--shadow-root`：1 KiB、本地绝对路径，拒绝 UNC/verbatim/
+  `://`/原始点组件/尾随点或空格/映射远程盘以及 canonicalize 后的 UNC/reparse 目标，
+  以 canonical identity 拒绝与 journal root 相等或父子重叠，并在 shadow store 打开后
+  复查。supervisor 固定 12 参数并执行同等校验。旧 writable-open / `ControlSession`
+  兼容入口仅保留测试路径并使用 `UnavailableScalarSaveExecutor`；不启动真实 Excel，
+  production `tools.json`/ToolBus、rollback 与 assembly 继续关闭。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
