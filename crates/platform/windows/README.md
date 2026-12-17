@@ -270,6 +270,17 @@
   8 项后端测试覆盖成功恢复/slots 消费、path mismatch、缺槽位、ownership/fingerprint
   失败、close 单/双失败与 quit 失败证据保留；不改 ControlSession/runtime/binary 或
   production surface，不启动真实 Excel。
+- **Excel save-helper rollback is wired through the private control runtime**（TASK-466 /
+  ADR-0120）：`ControlPayload::Rollback` 只接受 exact `{"operation":"rollback"}`；
+  `ExcelSaveHelperRollbackExecutor` 并入 `ExcelSaveHelperRuntime`，成功 save 的
+  `ValidatedSaveReceipt` 独立保留跨 heartbeat，closing/terminal journal 成功提交后才清空。
+  rollback 失败不推进 phase/journal、保留 receipt，并显式调用 runtime cleanup；cleanup
+  再失败时返回 `Fatal` 合并错误并置 cleanup incident。真实 helper runtime 校验
+  control/owned identity 后把 receipt 交给 rollback core/COM backend，并在消费 runner 后
+  保留 job 到进程退出、释放 mutex。`Closing -> Shutdown -> Terminal` 必须 cleanup 成功
+ 才发布 terminal；server 在发送 terminal response 后有界 drain、关闭 transport 并成功
+  退出。42 项 control/runtime 测试与 server 终端 fake-transport 集成测试通过；不启动
+  真实 Excel/COM，production surface 继续关闭。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,

@@ -244,11 +244,27 @@ fn test_execute_scalar_save_rejects_scalar_and_exact_field_violations() -> Platf
 }
 
 #[test]
-fn test_rollback_payload_fails_closed_until_executor_is_wired() {
+fn test_rollback_payload_requires_exact_operation_and_rejects_extra_fields() {
     let mut envelope = control_envelope(object([("operation", string("rollback"))]));
     envelope.message_kind = MessageKind::Rollback;
-    let error = parse_control_payload(&envelope)
-        .err()
-        .unwrap_or_else(|| control_invalid("unwired rollback payload was accepted"));
-    assert_eq!(error.code(), ErrorCode::CapabilityMissing);
+    assert!(matches!(
+        parse_control_payload(&envelope),
+        Ok(ControlPayload::Rollback)
+    ));
+
+    for payload in [
+        object(Vec::<(String, JsonValue)>::new()),
+        object([("operation", string("close"))]),
+        object([
+            ("operation", string("rollback")),
+            ("shadow_id", string("host-supplied")),
+        ]),
+    ] {
+        let mut invalid = control_envelope(payload);
+        invalid.message_kind = MessageKind::Rollback;
+        let error = parse_control_payload(&invalid)
+            .err()
+            .unwrap_or_else(|| control_invalid("malformed rollback payload was accepted"));
+        assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+    }
 }

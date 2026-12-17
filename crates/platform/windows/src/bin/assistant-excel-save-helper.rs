@@ -27,8 +27,9 @@ use std::process::ExitCode;
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 #[cfg(windows)]
 use assistant_platform_windows::excel_com_runner::save_helper::{
-    ExcelHelperRangeSelector, ExcelSaveHelperScalar, ExcelSaveHelperScalarSaveRequest,
-    encode_excel_save_helper_save_receipt_json,
+    ExcelComRunnerSaveHelperRollbackBackend, ExcelHelperRangeSelector,
+    ExcelSaveHelperRollbackRequest, ExcelSaveHelperScalar, ExcelSaveHelperScalarSaveRequest,
+    encode_excel_save_helper_save_receipt_json, execute_save_helper_rollback,
 };
 #[cfg(windows)]
 use assistant_platform_windows::excel_com_runner::{
@@ -45,7 +46,8 @@ use excel_save_helper_control::payload::{
 };
 #[cfg(windows)]
 use excel_save_helper_control::{
-    ExcelIdentity, ExcelSaveHelperRuntime, ScalarSaveExecutor, WritableWorkbookOpen,
+    ExcelIdentity, ExcelSaveHelperRollbackExecutor, ExcelSaveHelperRuntime, ScalarSaveExecutor,
+    ValidatedSaveReceipt, WritableWorkbookOpen,
 };
 #[cfg(windows)]
 use std::time::Duration;
@@ -359,6 +361,76 @@ impl ScalarSaveExecutor for WindowsExcelSaveHelperRuntime {
             self.post_save_digest_timeout,
         )?;
         Ok(encode_excel_save_helper_save_receipt_json(&receipt))
+    }
+}
+
+#[cfg(windows)]
+impl ExcelSaveHelperRollbackExecutor for WindowsExcelSaveHelperRuntime {
+    fn execute_rollback(
+        &mut self,
+        excel_identity: &ExcelIdentity,
+        receipt: &ValidatedSaveReceipt,
+    ) -> PlatformResult<()> {
+        let workbook = self.workbook.as_ref().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save helper has no owned workbook handle for rollback",
+            )
+        })?;
+        if self.runner.is_none() {
+            return Err(PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "Excel save helper has no owned COM runner for rollback",
+            ));
+        }
+        let owned = workbook.owned_process();
+        verify_control_excel_identity(
+            excel_identity,
+            owned.process_id(),
+            owned.start_time_100ns(),
+            owned.executable_path(),
+        )?;
+        let request = ExcelSaveHelperRollbackRequest {
+            request_id: receipt.receipt_id(),
+            workbook_path: receipt.workbook_path(),
+            shadow_id: receipt.shadow_id(),
+            pre_file_sha256: receipt.pre_file_sha256(),
+            post_file_sha256: receipt.post_file_sha256(),
+            shadow_file_sha256: receipt.shadow_file_sha256(),
+            workbook_fingerprint_after: receipt.workbook_fingerprint_after(),
+        };
+        let Self {
+            runner,
+            workbook,
+            mutex,
+            process_job,
+            cleanup_incident,
+            shadows,
+            post_save_digest_timeout,
+        } = self;
+        let (result, backend_incident) = {
+            let mut backend = ExcelComRunnerSaveHelperRollbackBackend::new(
+                runner,
+                workbook,
+                request.workbook_path,
+            );
+            let result = execute_save_helper_rollback(
+                &request,
+                &mut backend,
+                shadows,
+                *post_save_digest_timeout,
+            );
+            (result, backend.take_cleanup_incident())
+        };
+        *cleanup_incident |= backend_incident;
+        if runner.is_none() {
+            if let Some(job) = process_job.as_mut() {
+                job.retain_until_process_exit();
+            }
+            *process_job = None;
+            *mutex = None;
+        }
+        result
     }
 }
 
@@ -692,6 +764,29 @@ mod tests {
         };
         assert_eq!(error.code(), ErrorCode::TargetNotFound);
         assert!(error.message().contains("no owned COM runner"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_runtime_rollback_without_open_fails_before_core() -> PlatformResult<()> {
+        let root = TestRoot::new()?;
+        let shadow_root = root.path.join("shadows");
+        let shadows = ExcelSaveHelperShadowStore::open(&shadow_root, MAX_SAVE_HELPER_SHADOW_BYTES)?;
+        let mut runtime =
+            WindowsExcelSaveHelperRuntime::new(shadows, MAX_STABLE_WORKBOOK_DIGEST_TIMEOUT);
+        let workbook_text = root.workbook_path()?.to_string_lossy().into_owned();
+        let receipt = excel_save_helper_control::rollback_runtime::validated_save_receipt_for_test(
+            "task466-rollback",
+            &workbook_text,
+        )?;
+        let Err(error) = runtime.execute_rollback(&test_identity(), &receipt) else {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "unopened runtime unexpectedly accepted rollback",
+            ));
+        };
+        assert_eq!(error.code(), ErrorCode::TargetNotFound);
+        assert!(error.message().contains("no owned workbook handle"));
         Ok(())
     }
 
