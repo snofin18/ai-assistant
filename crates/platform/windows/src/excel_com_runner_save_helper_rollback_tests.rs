@@ -214,7 +214,11 @@ fn test_save_helper_rollback_core_rejects_invalid_request_before_backend() -> Te
     assert!(backend.events.is_empty());
     assert_eq!(store.active_shadow_count(), 1);
 
-    let noncanonical = fixture.workbook_text.replace('\\', "/");
+    let separator = std::path::MAIN_SEPARATOR;
+    let noncanonical = format!(
+        "{}{separator}.{separator}book.xlsx",
+        fixture.root.path.display()
+    );
     let mut canonical_request = fixture.request();
     canonical_request.workbook_path = &noncanonical;
     let error = require_error(
