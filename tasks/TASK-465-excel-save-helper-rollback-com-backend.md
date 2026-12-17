@@ -1,6 +1,6 @@
 # TASK-465 Excel save-helper COM rollback backend
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper COM rollback backend
 
 ---
@@ -163,6 +163,12 @@ Excel/COM。
   palette 1 ignored，doctest 通过；`cargo test -q --workspace` 全绿。
 - host、Linux 与 macOS target clippy 通过（仅既有 `clippy::assert_is_empty`
   unknown-lint warning）；`cargo fmt --all --check` 与 `git diff --check` 通过。
+- Done evidence：实现 PR #1126 checks 22/22 completed（21 success + 1 skipped，
+  0 failed）；push run `49990994104` 首轮 Windows job 命中既有
+  `excel_save_helper_binary` identity 冷启动 flake，job-only rerun 成功；
+pull_request run `49991023261` 全绿；merge
+`3634ea315615f3d44a4b8c8ab341a8dadf32355c`；post-merge main CI `49993871978`
+success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -170,7 +176,8 @@ Excel/COM。
 - [x] close 阶段关闭 workbook、shutdown runner；close/shutdown 双路径保留主错误与 cleanup incident。
 - [x] 真实临时 workbook/shadow + fake COM 测试覆盖成功顺序、前置失败不消费、close/shutdown 失败与证据保留。
 - [x] package/workspace 测试、三平台 clippy、fmt 与六项治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR/CI/merge/post-merge main CI 完成（PR #1126 / merge `3634ea3` / main CI
+  `49993871978`）。
 
 ### 5. 偏差
 
