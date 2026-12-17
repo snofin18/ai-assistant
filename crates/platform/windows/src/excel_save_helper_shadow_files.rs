@@ -12,6 +12,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
@@ -21,6 +22,7 @@ use super::MAX_SAVE_HELPER_SHADOW_BYTES;
 
 const MAX_LOCAL_PATH_BYTES: usize = 32_768;
 const MAX_REQUEST_ID_BYTES: usize = 64;
+static NEXT_RESTORE_TEMP: AtomicU64 = AtomicU64::new(1);
 
 pub(super) struct ShadowPublishFailure {
     pub(super) error: PlatformError,
@@ -144,6 +146,241 @@ pub(super) fn read_shadow_digest(path: &Path) -> PlatformResult<String> {
 
 pub(super) fn remove_shadow_file(path: &Path) -> PlatformResult<()> {
     fs::remove_file(path).map_err(|error| io_error("remove Excel save-helper shadow", &error))
+}
+
+pub(super) fn validate_file_sha256(value: &str, context: &str) -> PlatformResult<()> {
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return Err(invalid_arguments(format!(
+            "{context} must use sha256:<64 lowercase hex>"
+        )));
+    };
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(invalid_arguments(format!(
+            "{context} must use sha256:<64 lowercase hex>"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn restore_workbook_from_shadow(
+    target: &Path,
+    shadow_bytes: &[u8],
+    expected_current_sha256: &str,
+    expected_restored_sha256: &str,
+) -> PlatformResult<()> {
+    restore_workbook_from_shadow_with_hook(
+        target,
+        shadow_bytes,
+        expected_current_sha256,
+        expected_restored_sha256,
+        |_| Ok(()),
+    )
+}
+
+pub(super) fn restore_workbook_from_shadow_with_hook<Hook>(
+    target: &Path,
+    shadow_bytes: &[u8],
+    expected_current_sha256: &str,
+    expected_restored_sha256: &str,
+    after_publish: Hook,
+) -> PlatformResult<()>
+where
+    Hook: FnOnce(&Path) -> PlatformResult<()>,
+{
+    validate_file_sha256(
+        expected_current_sha256,
+        "Excel save-helper expected post-save file digest",
+    )?;
+    validate_file_sha256(
+        expected_restored_sha256,
+        "Excel save-helper expected restored file digest",
+    )?;
+    if sha256_bytes_fingerprint(shadow_bytes) != expected_restored_sha256 {
+        return Err(PlatformError::new(
+            ErrorCode::VerifyFailed,
+            "Excel save-helper retained shadow digest changed before restore",
+        ));
+    }
+
+    let temporary = restore_temporary_sibling(target, "restore-tmp")?;
+    let backup = restore_temporary_sibling(target, "restore-backup")?;
+    if let Err(error) = write_new_synced_file(&temporary, shadow_bytes) {
+        let cleanup = cleanup_optional(&temporary);
+        return Err(combine_cleanup_error(error, cleanup));
+    }
+    if let Err(error) = fs::rename(target, &backup) {
+        let original = io_error("stage Excel save-helper restore target", &error);
+        let cleanup = cleanup_optional(&temporary);
+        return Err(combine_cleanup_error(original, cleanup));
+    }
+    if let Err(error) = verify_file_digest(&backup, expected_current_sha256, "restore backup") {
+        let rollback = restore_backup_without_replacing(target, &backup);
+        let cleanup = cleanup_optional(&temporary);
+        return Err(combine_rollback_error(error, &rollback, &cleanup));
+    }
+    if let Err(error) = fs::hard_link(&temporary, target) {
+        let original = io_error("publish Excel save-helper restored workbook", &error);
+        let rollback = restore_backup_without_replacing(target, &backup);
+        let cleanup = cleanup_optional(&temporary);
+        return Err(combine_rollback_error(original, &rollback, &cleanup));
+    }
+    if let Err(error) = fs::remove_file(&temporary) {
+        let original = io_error("remove Excel save-helper restore temporary", &error);
+        let rollback =
+            remove_owned_target_and_restore_backup(target, &backup, expected_restored_sha256);
+        let cleanup = cleanup_optional(&temporary);
+        return Err(combine_rollback_error(original, &rollback, &cleanup));
+    }
+    if let Err(error) = after_publish(target) {
+        let rollback =
+            remove_owned_target_and_restore_backup(target, &backup, expected_restored_sha256);
+        return Err(combine_rollback_error(error, &rollback, &Ok(())));
+    }
+    if let Err(error) = sync_and_verify_restored_target(target, expected_restored_sha256) {
+        let rollback =
+            remove_owned_target_and_restore_backup(target, &backup, expected_restored_sha256);
+        return Err(combine_rollback_error(error, &rollback, &Ok(())));
+    }
+    fs::remove_file(&backup)
+        .map_err(|error| io_error("remove Excel save-helper restore backup", &error))
+}
+
+fn restore_temporary_sibling(destination: &Path, suffix: &str) -> PlatformResult<PathBuf> {
+    let parent = destination.parent().ok_or_else(|| {
+        invalid_arguments("Excel save-helper restore target has no parent directory")
+    })?;
+    let file_name = destination
+        .file_name()
+        .ok_or_else(|| invalid_arguments("Excel save-helper restore target has no file name"))?;
+    let sequence = NEXT_RESTORE_TEMP.fetch_add(1, Ordering::Relaxed);
+    Ok(parent.join(format!(
+        ".{}.{}.{}.{suffix}",
+        file_name.to_string_lossy(),
+        std::process::id(),
+        sequence
+    )))
+}
+
+fn write_new_synced_file(path: &Path, bytes: &[u8]) -> PlatformResult<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| io_error("create Excel save-helper restore temporary", &error))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| io_error("write and sync Excel save-helper restore temporary", &error))
+}
+
+fn verify_file_digest(path: &Path, expected: &str, context: &str) -> PlatformResult<()> {
+    let bytes = read_regular_file_bounded(path, context)?;
+    if sha256_bytes_fingerprint(&bytes) != expected {
+        return Err(PlatformError::new(
+            ErrorCode::VerifyFailed,
+            format!("{context} digest does not match the expected save-helper evidence"),
+        ));
+    }
+    Ok(())
+}
+
+fn sync_and_verify_restored_target(target: &Path, expected: &str) -> PlatformResult<()> {
+    OpenOptions::new()
+        .write(true)
+        .open(target)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| io_error("sync Excel save-helper restored workbook", &error))?;
+    verify_file_digest(target, expected, "restored Excel save-helper workbook")
+}
+
+fn restore_backup_without_replacing(target: &Path, backup: &Path) -> PlatformResult<()> {
+    match fs::hard_link(backup, target) {
+        Ok(()) => fs::remove_file(backup)
+            .map_err(|error| io_error("remove Excel save-helper restored backup", &error)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(PlatformError::new(
+            ErrorCode::UserInteraction,
+            "Excel save-helper restore target reappeared; backup retained",
+        )),
+        Err(_) => super::rollback::restore_backup_by_copy(target, backup),
+    }
+}
+fn remove_owned_target_and_restore_backup(
+    target: &Path,
+    backup: &Path,
+    expected_owned_sha256: &str,
+) -> PlatformResult<()> {
+    let current_bytes = read_regular_file_bounded(target, "verify Excel save-helper publish")?;
+    if sha256_bytes_fingerprint(&current_bytes) != expected_owned_sha256 {
+        return Err(PlatformError::new(
+            ErrorCode::VerifyFailed,
+            "Excel save-helper published target changed; drift and backup retained",
+        ));
+    }
+    match fs::remove_file(target) {
+        Ok(()) => {}
+        Err(error) => {
+            return Err(io_error(
+                "remove failed Excel save-helper restored target",
+                &error,
+            ));
+        }
+    }
+    restore_backup_without_replacing(target, backup)
+}
+fn cleanup_optional(path: &Path) -> PlatformResult<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_error(
+            "remove Excel save-helper restore temporary",
+            &error,
+        )),
+    }
+}
+fn combine_cleanup_error(original: PlatformError, cleanup: PlatformResult<()>) -> PlatformError {
+    match cleanup {
+        Ok(()) => original,
+        Err(error) => PlatformError::new(
+            ErrorCode::Fatal,
+            format!("{original}; temporary cleanup failed: {error}"),
+        ),
+    }
+}
+
+fn combine_rollback_error(
+    original: PlatformError,
+    rollback: &PlatformResult<()>,
+    cleanup: &PlatformResult<()>,
+) -> PlatformError {
+    if rollback.is_ok() && cleanup.is_ok() {
+        return original;
+    }
+    if let Err(error) = rollback
+        && error.code() == ErrorCode::VerifyFailed
+    {
+        return PlatformError::new(
+            ErrorCode::VerifyFailed,
+            format!("{original}; published target changed: {error}"),
+        );
+    }
+    PlatformError::new(
+        ErrorCode::Fatal,
+        format!(
+            "{original}; backup restore: {}; temporary cleanup: {}",
+            result_text(rollback),
+            result_text(cleanup)
+        ),
+    )
+}
+
+fn result_text(result: &PlatformResult<()>) -> String {
+    match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => error.to_string(),
+    }
 }
 
 pub(super) fn read_regular_file_bounded(path: &Path, context: &str) -> PlatformResult<Vec<u8>> {
@@ -330,7 +567,7 @@ fn has_xlsx_extension(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"))
 }
 
-fn io_error(context: &str, error: &io::Error) -> PlatformError {
+pub(super) fn io_error(context: &str, error: &io::Error) -> PlatformError {
     let code = if is_transient_sharing_error(error) {
         ErrorCode::Transient
     } else {

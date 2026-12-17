@@ -449,11 +449,7 @@ fn test_receipt_validation_and_response_cover_named_and_ordinal_ranges() -> Plat
 
 #[test]
 fn test_after_saved_receipt_is_cleared_and_not_leaked_to_later_responses() -> PlatformResult<()> {
-    for kind in [
-        MessageKind::Heartbeat,
-        MessageKind::Close,
-        MessageKind::Rollback,
-    ] {
+    for kind in [MessageKind::Heartbeat, MessageKind::Close] {
         let root = ReceiptTestRoot::new()?;
         let request_id = "task-461-save";
         let (mut session, _calls) = session_with_receipt(
@@ -485,6 +481,27 @@ fn test_after_saved_receipt_is_cleared_and_not_leaked_to_later_responses() -> Pl
         assert_eq!(response.operation, "accepted");
         assert!(!response.control_closed);
     }
+    Ok(())
+}
+
+#[test]
+fn test_unwired_rollback_is_rejected_without_advancing_phase_or_journal() -> PlatformResult<()> {
+    let root = ReceiptTestRoot::new()?;
+    let request_id = "task-464-save";
+    let (mut session, _calls) = session_with_receipt(
+        &root.path,
+        valid_save_receipt_json(request_id, WORKBOOK_PATH),
+    )?;
+    prepare_writing(&mut session)?;
+    assert_eq!(session.accept(&a1_execute(request_id), 100)?, Phase::Saved);
+    let before = journal_records(&root.path)?.len();
+    let error = session
+        .accept(&envelope(MessageKind::Rollback, "rollback"), 100)
+        .err()
+        .ok_or_else(|| receipt_test_fatal("unwired rollback was accepted"))?;
+    assert_eq!(error.code(), ErrorCode::CapabilityMissing);
+    assert_eq!(session.phase, Phase::Saved);
+    assert_eq!(journal_records(&root.path)?.len(), before);
     Ok(())
 }
 
