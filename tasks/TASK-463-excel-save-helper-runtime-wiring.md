@@ -1,6 +1,6 @@
 # TASK-463 Excel save-helper runtime wiring
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper private runtime
 
 ---
@@ -182,6 +182,10 @@ git diff --check
   拒绝（P1）；字符串 overlap 可被路径别名绕过（P2）；supervisor shadow-root 校验弱于
   helper（P3）；以及 `\\?\`/内部 `.`/映射网络盘/reparse 到 UNC 的一致性缺口与未 open
   测试未命中 guard（P3）。修复后最终复核 `No findings（P0–P3）`。
+- Done evidence：实现 PR #1122（draft → ready）checks 22/22 completed（21 success +
+  1 skipped，0 failed；push run `49953219263`、pull_request run `49953252989`），merge
+  `d66b3260bd6a0bc1480150fda86da533bbe6eb9d`；post-merge main CI `49955390076`
+  success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -193,7 +197,8 @@ git diff --check
   production surface/真实 Excel 零变化。
 - [x] helper/server/control/supervisor 测试、三平台 clippy、fmt、workspace 测试与六项治理
   门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 完成（实现 PR 与 Done backfill 阶段补齐）。
+- [x] PR/CI/merge/post-merge main CI 完成（PR #1122 / merge `d66b326` / main CI
+  `49955390076`）。
 
 ### 5. 偏差
 
