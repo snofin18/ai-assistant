@@ -26,6 +26,12 @@ impl TestRoot {
         ));
         fs::create_dir(&path)
             .map_err(|error| format!("create test root {}: {error}", path.display()))?;
+        let canonical =
+            fs::canonicalize(&path).map_err(|error| format!("canonicalize test root: {error}"))?;
+        let text = canonical.to_string_lossy();
+        let path = text
+            .strip_prefix(r"\\?\")
+            .map_or_else(|| canonical.clone(), PathBuf::from);
         Ok(Self { path })
     }
 
