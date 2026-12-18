@@ -1,6 +1,6 @@
 # TASK-467 MEMORY.md Stage 2 snapshot and Stage 2 plan status sync
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：2　子阶段：跨阶段治理　批次：Orchestrator 文档对账　依赖：TASK-395、TASK-400、TASK-466 Done；ADR-0021、ADR-0030、ADR-0039、ADR-0041、ADR-0072、ADR-0083
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
 
@@ -116,6 +116,10 @@ cargo run -q -p xtask -- check-ledger
 - `MEMORY.md` §1 不再命中 `2026-10-05`、`127.0.0.1:30000` 或
   `尚未创建正式排期`；Stage 2 文件中 `TASK-395.*Ready|Ready.*TASK-395` 无命中。
 - 新增/修改文件 CRLF=0；公共热点 guard 状态为 `NONE`。
+- Done evidence：PR #1140 checks 22/22 completed（21 success + 1 skipped，0 failed）；
+  push run `50202917193` success，pull_request run `50202945454` success；merge
+  `c75820016d6e10287aa8c9a067441bdfd71068bf`；post-merge main CI `50204712153`
+  success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -123,7 +127,8 @@ cargo run -q -p xtask -- check-ledger
 - [x] Stage 2 计划中 TASK-395 状态标记已更正，任务正文其余文本未改写。
 - [x] TASK-467 计划行、PLAN、README 三处与 LEDGER 同批同步。
 - [x] 公共热点 guard 开锁/释放完整，验收门禁全绿。
-- [ ] 实现 PR、CI、merge 与 Done evidence backfill 全部完成。
+- [x] 实现 PR、CI、merge 与 Done evidence backfill 全部完成（PR #1140 / merge
+  `c7582001` / main CI `50204712153`）。
 
 ### 5. 偏差
 
