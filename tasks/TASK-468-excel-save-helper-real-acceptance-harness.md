@@ -1,6 +1,6 @@
 # TASK-468 Excel save-helper real COM acceptance harness
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper real acceptance harness
 - 依赖：TASK-407、TASK-409、TASK-444、TASK-450、TASK-457、TASK-459、TASK-460、TASK-461、TASK-463、TASK-464、TASK-465、TASK-466 Done；ADR-0113、ADR-0118、ADR-0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -173,6 +173,10 @@ rollback recipe、recovery registration 与 production assembly 均未改动；�
   等待 `EXCEL.EXE` 收敛，以及 README/LEDGER 事实同步。
 - `git diff --check`：exit 0。
 - `guard status`：最终 `NONE`；此前遗留的 4 把过期锁已按原 owner 释放。
+- Done evidence：PR #1142 checks 22/22 completed（21 success + 1 skipped，0 failed；
+  push run `50229454550` / pull_request run `50229506549`）；merge
+  `d6e428cd38f19b3740a519382d3dd3b634d9ef81` at `2026-12-18T05:17:46Z`；post-merge
+  main CI `50231134389` success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -182,7 +186,8 @@ rollback recipe、recovery registration 与 production assembly 均未改动；�
 - [x] 普通测试验证 exact payload、请求绑定与配置失败路径，且不启动真实 Excel。
 - [x] README 写明人类在场前置条件、命令和证据目录，不伪称验收已执行。
 - [x] package/workspace、fmt、clippy、治理门禁全绿。
-- [ ] PR/CI/merge/post-merge main CI 与独立 Done evidence backfill 完成。
+- [x] PR/CI/merge/post-merge main CI 与独立 Done evidence backfill 完成（PR #1142 /
+  merge `d6e428c` / main CI `50231134389` success）。
 
 ### 5. 偏差
 
