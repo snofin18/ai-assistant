@@ -1,6 +1,6 @@
 # TASK-469 Excel save-helper real COM acceptance execution
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / human-present real acceptance execution
 - 依赖：TASK-468 Done；ADR-0113、ADR-0118、ADR-0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -173,6 +173,12 @@ git diff --check
 - `cargo test --workspace`：exit 0；workspace 测试与 doctest 全部通过。
 - 治理门禁：`hygiene`、`card-check`、`docscan`、`refscan`、`check-ledger` 全部
   exit 0 / PASSED；随后在 `LEDGER.md` 追加本卡 ASCII-only Review 行并复跑门禁。
+- `git diff --check`：exit 0；改动文本文件 CRLF 字节数为 0；所有热点文件写入后
+  `guard status=NONE`。
+- Done evidence：PR #1145 checks 22/22 completed（21 success + 1 skipped，0 failed）
+  于 push run `50244672221` 与 pull_request run `50244723258`；merge
+  `6298b283d80c787cb07d8c4d63f4d5e1c6fd0fa7` at `2026-12-18T07:16:03Z`；
+  post-merge main CI `50246701887` success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -184,7 +190,8 @@ git diff --check
 - [x] 源 fixture digest 未变，最终 `EXCEL.EXE=0` 且无残留 helper/Excel。
 - [x] 仅同步任务卡、Stage 2、PLAN、README、LEDGER；无产品/测试/依赖/契约改动。
 - [x] 相关 fmt/clippy/package/workspace/治理门禁通过或有据实记录。
-- [ ] PR/CI/merge/post-merge main CI 与独立 Done evidence backfill 证据完整。
+- [x] PR/CI/merge/post-merge main CI 与独立 Done evidence backfill 证据完整（PR #1145 /
+  merge `6298b28` / main CI `50246701887` success）。
 
 ### 5. 偏差
 
@@ -201,8 +208,8 @@ git diff --check
 
 ### 7. 遗留问题
 
-- 第一张实现/证据 PR 当前只完成本地真实验收与仓库门禁；merge hash、post-merge main CI
-  与 Done 状态需由独立 evidence backfill PR 追加。
+- 真实 Excel/COM 单次与 10/10 已在本卡完成并由 PR #1145 合并；merge hash、
+  post-merge main CI 与 Done 状态由本独立 evidence backfill PR 追加。
 - production `tools.json`、ToolBus、rollback recipe、assembly 与模型可见 Excel Tool 继续关闭。
 
 ### 8. 新增长期记忆
