@@ -68,55 +68,23 @@
 
 ---
 
-## §1 项目当前状态快照（可覆写，最近更新：**2026-10-05**）
+## §1 项目当前状态快照（可覆写，最近更新：**2026-12-18**）
 
 ```text
-阶段        ：**阶段 1（三试点闭环：Notepad → Paint → Edge/Chrome）**
-              阶段 0 已于 2026-09-20 closeout（`docs/audits/stage-0-closeout-2026-09-20.md`）；阶段 0 的产出是 SPIKE_REPORT.md，不是产品代码（AGENTS.md §6）
-git         ：main 与 origin 同步（**哈希不写进本快照** —— 它是每次提交都变的派生值，看 `git log -1`）
-              提交身份 = snofin18 (via Codex) <snofin@gmail.com>（仓库本地 config，人类裁决方案 B）
-              github.com 经本地代理 http://127.0.0.1:30000（global config；**只对 HTTP/HTTPS 生效**）
-已产出文档  ：架构 v2.2、应用可行性 v1.1、AGENTS.md、gov、PLAN.md、LEDGER.md、README.md、
-              plans/stage-0-spikes.md ＋ plans/stage-1-pilots.md（**阶段索引与批次表**）、
-              tasks/TASK-*.md（**卡片正文 ＋ 执行记录，一卡一文件；ADR-0031**，stage-0 的 10 张 + stage-1 的 48 张已就位，其中 011 / 012 / 013 已展开完整正文、035 = 仅要点摘录（未展开），其余 44 张 = 批次表占位、派单前由 Orchestrator 按 gov §3.2 模板展开实际正文）、
-              docs/{governance-ai-agent-execution, subagent-orchestration, storage-design,
-              wbs-overview, automation-charter, DEPENDENCIES, PARKING_LOT}、
-              docs/spec/**（**8 份**：`naming.md` + TASK-072 生成的 7 份 —— tool-schema / envelope /
-              error-codes / capability-matrix / audit-event / ipc-protocol / testing；后 7 份有系统性结构
-              缺陷（空 §1/§2 + 重复 §4/§5）→ **TASK-200 已修完，PL-038 已闭环**）、
-              docs/adr/**README.md（编号登记表：已存在文件 / 待建号 /
-              已退役编号 / 下一个可用编号；ADR-0026 建立，ADR-0030 改为机器校验）**
-              ＋ 各 ADR 文件（**清单以登记表 §1 为准，本快照不再抄一遍** —— 抄一份就是第二个事实源）、
-              docs/memory/*（ADR-0021 分层，2026-09-18 落地）、
-              docs/automations/{codex-automations-operations, scheduler-acceptance-test}.md、
-              docs/spike-reports/SPIKE-A.md（**PARTIAL**）
-已产出代码  ：xtask（零第三方依赖的护栏工具）。**子命令清单以 `cargo run -p xtask -- help` 输出为权威** —— 2026-09-24 起**不再在此手抄子命令个数与名单**：手抄的派生值必然漂移（PL-022 的根因；2026-09-24 TASK-015 新增 `check-ledger` / `check-migrations` 时当场证实这句「9 个」已过时）。另有 exemptions helper module（不暴露）。
-              **行数与测试数不写进本快照** —— 看 `cargo test -p xtask` 与 `xtask hygiene` 的输出）
-              + CI（三平台矩阵；**硬/软门禁清单与数量以 gov §5.1 表为准**，2026-09-18 新增
-                #8b spike-deny 与 #12b doc-consistency 两道硬门禁）
-              + spikes/spike-a-notepad：probe-01~04 + `src/bin/uia_dep_proof.rs`（Rust COM，E1~E6 全 PASS）
-              ⚠ `.ps1` 纯 ASCII 合规情况（ADR-0024 D4）：probe-03 / probe-04 = **0** 非 ASCII 字节 ✅；
-                probe-01 / probe-02 中文注释已清扫（**PL-026 已关闭**，probe-01 788→10 / probe-02 941→35 字节；剩 45 字节 = 3 条 STR-LIT 测试数据的意外非 ASCII，已以 ADR-0032 豁免登记 E-021/022/023，移除触发 = 永不）
-工具链      ：rustc/cargo 1.98.1 stable-msvc ✅；cargo-deny 0.20.2 ✅；cargo-llvm-cov 0.9.1 ✅（行覆盖 96.31%）
-              inspect.exe ✅（Windows Kits 10.0.26100.0）；Accessibility Insights ❌ 未装（**已否决补装**，ADR-0024 D3）
-平台基线    ：Windows 11 24H2/25H2（唯一正式基线）；本机实测 25H2 build 26200.9457，3200×2000 @200%
-试点顺序    ：Notepad → Paint → Edge/Chrome（阶段 1）→ Excel（阶段 2）→ Photoshop（阶段 3）
-下一步      ：① **stage-0 已正式 closeout**（2026-09-20，TASK-073）；详 `docs/audits/stage-0-closeout-2026-09-20.md`
-              ② **stage-1 的逐卡进度与下一张卡只指向事实源**：当前阶段/下一张卡看 `PLAN.md` 的「当前状态」块；
-                 卡级推进看 `LEDGER.md`；本快照不手抄派生进度（PL-065；ADR-0072）。
-                 本快照只保留**不随卡 Done 漂移**的约束：依赖列里只有 `013 ← 012` 真串行，`014 ← 011` / `015 ← 011` 在 011 完成后即解锁；
-                 实际顺序 011→012→013→014→015，瓶颈 = 人类审阅带宽（并行度上限与一会话卡数约束以 `AGENTS.md` §3 为准）；
-                 `crates/core` 骨架、A1 批次与 arch test 的完成状态均看 `LEDGER.md`；历史治理卡的完成事件不再在本快照手抄清单。
-              ③ TASK-002 已于 2026-10-05 裁决为 **Done**（SPIKE-A 已归档 GO，§11~§15 在 main；PL-109 闭环）；`create_thread` 上游 #36315/#36250 的跟踪另见 `docs/memory/open.md` N3
-              ④ 自动化 **GATE-0 已通过（2026-09-24）**（`open.md N9` 已关闭：cron + heartbeat 两形态实测全绿、投递形态已正常化）→ **尚未创建正式排期**（人类另行安排）；探针 automation 已删除
-              ⑤ 改公共热点文件（LEDGER / `docs/memory/*` / PARKING_LOT / MEMORY.md / `plans/*`）前必须 `xtask guard acquire`（ADR-0028）；
-                  超时放弃（退出码 5）后须 LEDGER 追加一行 + 不得 `--force` 硬抢
-              ⑥ 仓库根乱码 0 字节文件名：**TASK-083 已 2026-09-24 收尾**（实测目标文件已不存在、`git status -uall` 干净；详 `tasks/TASK-083-*.md` §5）
-              ⑦ **第三方依赖必须先批准 + 登记**（漂移触发器 ①）：`rusqlite`+bundled / `zstd` / `sha2`（TASK-012）、`keyring` / `zeroize`（TASK-014）、`serde` 的新使用方 `crates/platform/api`（TASK-016）均已登记于 `docs/DEPENDENCIES.md`
-待产出文档  ：docs/OPEN_SOURCE_CHECKLIST.md（**PL-005 未落地**）、
-              docs/dev-env-setup.md（**PL-017 已落地**，2026-09-18）、其余 7 份 Spike 报告（PL-026 的非 ASCII 注释已清扫，probe-01/02 现在纯 ASCII 仅 3 条 STR-LIT 豁免）
-执行方式    ：AI coding agent（Codex/opencode/Claude Code）实现，人类规划+审阅+裁决；
-              一个会话最多 1~2 张卡（AGENTS.md §3）；并行度 ≤3（人类审阅速度决定项目速度）
+阶段        ：**阶段 2（Excel L1 COM + Adapter 规范化）InProgress**
+              当前阶段与逐卡进度以 `PLAN.md`、`plans/stage-2-excel.md`、`LEDGER.md` 为准；阶段 1 已 closeout
+git         ：同步状态看 `git status --short --branch`；当前提交看 `git log -1 origin/main`（不在快照抄哈希）
+提交身份    ：snofin18 (via Codex) <snofin@gmail.com>
+GitHub 代理 ：以 `git config --global --get-regexp '^(http|https)\..*proxy$'` 输出为准
+事实源      ：架构、spec、ADR、任务卡、阶段计划、LEDGER 与长期记忆分别以各自目录和索引为准；
+              本快照不抄清单、条数、测试数或覆盖率
+代码与工具链：Rust workspace；依赖和工具链以 `Cargo.toml`、`docs/DEPENDENCIES.md` 及门禁输出为准
+平台基线    ：Windows 11 24H2/25H2；本机实测和验收证据见 `docs/memory/facts.md`、`docs/memory/apps/<app>.md` 与验收记录
+阶段顺序    ：Notepad → Paint → Edge/Chrome（阶段 1）→ Excel（阶段 2）→ Photoshop（阶段 3）
+当前边界    ：Excel helper 契约已 Accepted；真实 Excel/COM 人类在场验收、production `tools.json`、
+              ToolBus、rollback recipe 与 assembly 仍由后续独立卡开放
+执行方式    ：AI coding agent 实现，人类规划+审阅+裁决；一卡一文件（ADR-0031），
+              会话与并行约束见 `AGENTS.md` §3
 ```
 
 ---
