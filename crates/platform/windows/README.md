@@ -281,6 +281,23 @@
  才发布 terminal；server 在发送 terminal response 后有界 drain、关闭 transport 并成功
   退出。42 项 control/runtime 测试与 server 终端 fake-transport 集成测试通过；不启动
   真实 Excel/COM，production surface 继续关闭。
+- **Excel save-helper real acceptance harness is default-ignored**（TASK-468 /
+  ADR-0113 / ADR-0118 / ADR-0120）：`tests/excel_save_helper_real_acceptance.rs`
+  启动真实 `assistant-excel-save-helper`，通过认证 local-control IPC 发送
+  `start_session -> open_writable -> execute_scalar_save -> heartbeat -> rollback ->
+  shutdown`，并在真实临时 `.xlsx` 副本上核验 layered receipt、稳定 post-save digest、
+  精确字节恢复、六个 phase journal、shadow cleanup、helper exit 与最终
+  `EXCEL.EXE=0`，并校验六个 journal 与 helper/Excel identity、request id、workbook
+  path、时间戳及 accepted save response/receipt 的同源绑定。普通 `cargo test` 只运行
+  exact payload、配置失败、receipt/journal drift 单测；真实场景需显式
+  `--ignored` 且人类在场，并先确认 `EXCEL.EXE=0`：
+  `$env:EXCEL_SAVE_HELPER_ACCEPTANCE_WORKBOOK = '<local .xlsx>'` 后执行
+  `cargo test -p assistant-platform-windows --test excel_save_helper_real_acceptance -- --ignored --nocapture --test-threads=1`。
+  workbook 必须是存在且不超过 32 MiB 的本地 `.xlsx`；未设置
+  `EXCEL_SAVE_HELPER_ACCEPTANCE_EVIDENCE_DIR` 时使用系统临时目录，若设置则必须是
+  绝对本地路径，空值、相对路径、UNC 或映射网络盘 fail-closed。每轮证据（工作簿副本、
+  journals、shadows、`acceptance.log`）保留不删。该 harness 属 test-only，不接
+  production ToolBus、`tools.json`、rollback recipe 或 assembly。
 - **Excel save-helper Host supervisor is still a test-only integration harness**
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
