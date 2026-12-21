@@ -1,6 +1,6 @@
 # TASK-470 Excel production gate readiness audit
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / production gate readiness
 - 依赖：TASK-444、TASK-469 Done；ADR-0113、ADR-0118、ADR-0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -145,6 +145,10 @@ surface 保持关闭，除非所有 gate 均有当前实现与可复核证据。
 - `cargo fmt --all --check` → exit 0。
 - `adr-index`、`hygiene`、`card-check`、`docscan`、`refscan`、`check-ledger`
   → 全部 exit 0 / PASSED（`hygiene` 0 errors；其余现有 warnings 不变）。
+- Done evidence：PR #1147 checks 22/22 completed（21 success + 1 skipped，
+  0 failed）on push run `50702422476` and pull_request run `50702449791`；merge
+  `9153897095c155f22e73004e1d4993bcd8d05051` at `2026-12-21T00:55:32Z`；
+  post-merge main CI `50704040114` success（10 success + 1 skipped，0 failed）。
 - 代码/契约事实：
   - `adapters/com.microsoft.excel/tools/tools.json` 为 `tools: []`；
     `rollback/recipes.json` 为 `recipes: []`。
@@ -175,7 +179,8 @@ surface 保持关闭，除非所有 gate 均有当前实现与可复核证据。
 - [x] 每条 gate 判据给出 `PASS` / `BLOCKED` / `CONTRACT_GAP`，附文件/章节证据。
 - [x] 给出明确 NO-GO 结论、下一张契约卡建议与 stop conditions。
 - [x] 无产品、测试、依赖、契约或 production surface 改动。
-- [ ] 所有验收命令、治理门禁、PR/CI/merge/main CI 证据完成。
+- [x] 所有验收命令、治理门禁、PR/CI/merge/main CI 证据完成（PR #1147 /
+  merge `9153897` / main CI `50704040114` success）。
 
 ### 5. 偏差
 
