@@ -15,6 +15,16 @@ use assistant_platform_windows::excel_save_helper_shadow::read_stable_workbook_f
 use super::excel_save_helper_control::{ExcelIdentity, ValidatedSaveReceipt};
 use super::{WindowsExcelSaveHelperRuntime, verify_control_excel_identity};
 
+/// Verifies and removes one retained shadow for a committed saved transaction.
+///
+/// Requires the bound control Excel identity to match the owned workbook process,
+/// requires the current workbook digest to equal the receipt post-file digest, and
+/// validates the receipt-bound retained shadow before removing it and confirming
+/// that its evidence is no longer observable. Returns `TargetNotFound` when the
+/// owned workbook/runner or shadow is absent, `VerifyFailed` for digest or evidence
+/// drift, and mapped filesystem errors for cleanup failures. It never modifies the
+/// workbook, invokes Save, closes Excel, or publishes journal state; after a
+/// successful cleanup, retrying the same receipt returns `TargetNotFound`.
 pub fn execute_finalize(
     runtime: &mut WindowsExcelSaveHelperRuntime,
     excel_identity: &ExcelIdentity,

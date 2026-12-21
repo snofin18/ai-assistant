@@ -177,6 +177,9 @@ binary 测试和非 ignored 验收支持测试通过；production surface 保持
 - `cargo run -q -p xtask -- docscan` → 882 scanned，0 error，PASSED。
 - `cargo run -q -p xtask -- refscan` → 1536 scanned，0 error，0 warning，PASSED。
 - `cargo run -q -p xtask -- check-ledger` → 0 error，0 warning，PASSED。
+- `cargo run -q -p xtask -- check-comments` → 608 scanned，0 error，80 条既有 warning，
+  PASSED（PR 首次 CI 发现 `SessionFlags` 插入导致 `ControlSession` 文档脱离以及
+  `execute_finalize` 缺公共项文档，已补回/补齐且未改逻辑）。
 - `git diff --check` → exit 0。
 
 ### 4. DoD 逐条核对

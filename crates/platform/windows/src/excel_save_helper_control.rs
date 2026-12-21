@@ -392,11 +392,6 @@ impl BoundSession {
     }
 }
 
-/// Single-helper control state and its bounded phase journal.
-///
-/// The trusted helper identity is fixed at construction. `accept` validates
-/// one envelope before publishing any durable phase, and a control-only
-/// shutdown is terminal for the in-memory loop without writing `terminal`.
 #[derive(Clone, Copy, Default)]
 struct SessionFlags(u8);
 
@@ -421,6 +416,11 @@ impl SessionFlags {
     }
 }
 
+/// Single-helper control state and its bounded phase journal.
+///
+/// The trusted helper identity is fixed at construction. `accept` validates
+/// one envelope before publishing any durable phase, and a control-only
+/// shutdown is terminal for the in-memory loop without writing `terminal`.
 pub struct ControlSession {
     phase: Phase,
     trusted_helper_identity: HelperIdentity,
