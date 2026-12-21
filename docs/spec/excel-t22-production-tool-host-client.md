@@ -1,11 +1,11 @@
 # spec: Excel T2.2 production Tool and Host helper-client
 
-> 状态：**Draft**（依赖 ADR-0121；ADR-0121 Accepted 前不生效）
+> 状态：**Accepted**（2026-12-18 人类明确批准 ADR-0121；TASK-472 正式化）
 > 定位：冻结 T2.2 模型可见 Tool、Host helper client、control/journal v2、L1 双层
 > shadow 与 saved 恢复语义。
-> 禁止：本 spec 生效前填写 `adapters/com.microsoft.excel/tools/tools.json` 或
-> `rollback/recipes.json`、注册 Excel ToolBus Tool、修改 production assembly 或启动
-> 真实 Excel/COM。
+> 边界：本契约生效不解除 production gate；下列实现与验收全部完成前，仍禁止填写
+> `adapters/com.microsoft.excel/tools/tools.json` 或 `rollback/recipes.json`、注册
+> Excel ToolBus Tool、修改 production assembly 或启动真实 Excel/COM。
 
 ## 1. 范围
 
@@ -568,7 +568,7 @@ Windows production recovery provider 必须显式接收 canonical `journal_root`
 
 ## 9. Production gate
 
-直到 ADR-0121 Accepted，且以下全部完成，production surface 保持 NO-GO：
+本 spec 已随 ADR-0121 Accepted 生效；在以下全部完成前，production surface 保持 NO-GO：
 
 1. helper v2 control/journal、`finalize_saved` 与 `shadow_disposition` 实现和负向测试；
 2. Windows helper client/supervisor 与显式 root/identity/timeout 回收；
