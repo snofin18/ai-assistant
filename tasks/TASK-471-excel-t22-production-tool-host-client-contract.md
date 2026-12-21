@@ -1,6 +1,6 @@
 # TASK-471 Excel T2.2 production Tool and Host helper-client contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / production Tool + Host helper-client contract
 - 依赖：TASK-470 Done；ADR-0107、ADR-0108、ADR-0111、ADR-0113、ADR-0117、ADR-0118、ADR-0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -169,8 +169,10 @@ production Adapter/ToolBus/assembly/代码零改动。
 ### 5. 偏差
 
 - 本实现轮早期的只读调研曾有 `exec_command` 的 `shell` 字段误填为 `bash`；这些调用
-  只做读取，均未写文件。后续编辑与门禁全部改用显式 PowerShell；最终 rollout 计数
-  由独立的 Done evidence backfill 记录，不在本行伪造最终值。
+  只做读取，均未写文件。后续编辑、门禁、PR/CI 查询与回填全部改用显式 PowerShell。
+  本任务 turn 的 rollout audit 快照为
+  `powershell=150 / bash=17 / cmd=0 / missing=0 / unknown=0`（`snapshot_complete=false`；
+  17 次 bash 均为只读调研，未写文件；后续动作均为 PowerShell，不增加 bash 计数）。
 
 ### 6. 更合理做法
 
@@ -199,3 +201,20 @@ production Adapter/ToolBus/assembly/代码零改动。
   saved receipt pre-digest 与 anchor 不一致时立即 helper rollback。
 - 是否接受 recovery provider 固定保留 `writing`/`saved` journal+shadow、不自动
   rollback，并要求显式 `shadow_disposition` 后才允许 terminal family 清理。
+
+### 10. Done evidence（2026-12-18）
+
+- implementation PR：[#1149](https://github.com/snofin18/ai-assistant/pull/1149)，
+  checks 22/22 completed（21 success + 1 skipped，0 failed；push run
+  `50717623883`、pull_request run `50717649982`）。
+- merge：`add8ecfcff05c00ed5a9facc3dd304934dd06ca2` at `2026-12-21T03:12:34Z`。
+- post-merge main CI：`50719529979` success（10 success + 1 skipped，0 failed）。
+- 合并内容：Draft ADR-0121、Draft T2.2 production Tool/Host helper-client spec、
+  TASK-471、ADR 登记表（下一编号 0122）、Stage 2、PLAN、README、LEDGER。
+- 本地门禁：`adr-index`、`card-check`、`docscan`、`refscan`、`hygiene`、
+  `check-ledger`、`cargo fmt --all --check`、`git diff --check` 全部通过。
+- 未修改产品代码、测试、依赖、`Cargo.toml`/`Cargo.lock`、schema、公共 API、
+  `tools.json`、rollback recipe、ToolBus 或 production assembly，未启动真实 Excel。
+- rollout audit 快照：`powershell=150 / bash=17 / cmd=0 / missing=0 / unknown=0`；
+  17 次 bash 全部为只读调研且未写入任何文件，后续实现、CI 与回填均使用显式 PowerShell。
+- 本小节不递归记录自己的 backfill PR。
