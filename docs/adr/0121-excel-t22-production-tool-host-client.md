@@ -1,13 +1,13 @@
 # ADR-0121: Excel T2.2 production Tool and Host helper-client contract
 
-状态：**Draft**（2026-12-18，等待人类裁决；TASK-471）
+状态：**Accepted**（2026-12-18 人类明确批准；TASK-472 正式化）
 
 日期：2026-12-18
 Clarifies：ADR-0107、ADR-0108、ADR-0111、ADR-0113、ADR-0117、ADR-0118、ADR-0120
 Supersedes：无
 Superseded by：无
-相关：TASK-470、TASK-471
-落点：`docs/spec/excel-t22-production-tool-host-client.draft.md`（Accepted 前不生效）
+相关：TASK-470、TASK-471、TASK-472
+落点：`docs/spec/excel-t22-production-tool-host-client.md`
 
 ## 背景
 
@@ -27,10 +27,10 @@ journal、scalar save、rollback 与真实单次/10 次 save/restore 已经存�
    也没有提交清理路径；成功保存后直接 `close` 会留下 helper shadow，既无法复核，
    也阻塞后续 helper 打开非空 shadow root。
 
-本 ADR 只冻结上述 production 契约。Accept 前不得修改产品代码、测试、Adapter JSON、
-ToolBus 注册、rollback recipe、schema 或启动真实 Excel/COM。
+本 ADR 已冻结上述 production 契约。Accepted 不授权直接修改产品代码、测试、Adapter JSON、
+ToolBus 注册、rollback recipe、schema 或启动真实 Excel/COM；这些实现仍由后续卡完成。
 
-## 决策提案
+## 决策
 
 一句话：**T2.2 固定为独立 writable-open Tool 加一次原子 `write_and_save` Tool；
 Host 通过显式注入的 Windows client 驱动 helper；成功保存必须有
@@ -420,7 +420,7 @@ saved 状态恢复不自动 rollback，也不把旧 receipt 暴露给模型；pr
 
 ### D9：production assembly 与实施顺序
 
-production assembly 在 ADR 接受并完成实现前继续 NO-GO。接受后的固定顺序：
+production assembly 在实现与验收完成前继续 NO-GO。固定实施顺序：
 
 1. 实现 v2 helper control/journal、`finalize_saved`、`shadow_disposition` 与失败清理；
 2. 实现 Windows production helper supervisor/client、显式 root 注入和 recovery 的
@@ -441,7 +441,7 @@ production assembly 在 ADR 接受并完成实现前继续 NO-GO。接受后的�
 
 出现任一情况必须停止并保持 production surface 关闭：
 
-- 未获人类接受本 ADR，或 Accepted 后 spec 未同步；
+- 本 ADR 被撤销或取代，或其 Accepted 语义与 spec 不一致；
 - helper control/journal v2 无法 exact round-trip，或 recovery 不能解析 saved receipt；
 - saved/closing/terminal 的 shadow disposition 缺失或与实际文件不一致；
 - 任何路径在未验证 receipt/target/shadow 前删除 shadow、删除 saved journal 或自动
@@ -466,7 +466,8 @@ production assembly 在 ADR 接受并完成实现前继续 NO-GO。接受后的�
 
 ## 影响
 
-- 新增 Draft spec；Accepted 前不修改现有 Accepted workflow spec；
+- 将 `docs/spec/excel-t22-production-tool-host-client.md` 从 Draft 转 Accepted；
+  不修改现有 Accepted workflow spec；
 - 后续实现卡改 helper v2、Windows client、recovery provider、agent-core private
   registry/handlers 与 production assembly；
 - 后续 production gate 卡才允许修改 `tools.json`、`rollback/recipes.json` 与 ToolBus；
@@ -475,7 +476,7 @@ production assembly 在 ADR 接受并完成实现前继续 NO-GO。接受后的�
 
 ## 验证计划
 
-ADR Accepted 后至少验证：
+随后实现卡至少验证：
 
 - 两个 Tool 的 exact input/output/capability/risk/approval/postcondition 与
   rollback coverage；
