@@ -126,7 +126,7 @@ pub fn build_control_request(
         })?
         .as_secs();
     let envelope = format!(
-        r#"{{"schema_version":1,"message_kind":{},"request_id":{},"task_id":{TASK_ID},"session_id":{SESSION_ID},"request_deadline_utc":{},"helper_identity":{{"process_id":{},"start_time_100ns":{},"executable_path":{},"pipe_nonce":{}}},"payload":{operation_payload}}}"#,
+        r#"{{"schema_version":2,"message_kind":{},"request_id":{},"task_id":{TASK_ID},"session_id":{SESSION_ID},"request_deadline_utc":{},"helper_identity":{{"process_id":{},"start_time_100ns":{},"executable_path":{},"pipe_nonce":{}}},"payload":{operation_payload}}}"#,
         json_string(message_kind),
         json_string(request_id),
         now.saturating_add(REQUEST_TTL_SECONDS),

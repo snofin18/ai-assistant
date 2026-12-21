@@ -268,3 +268,46 @@ fn test_rollback_payload_requires_exact_operation_and_rejects_extra_fields() {
         assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
     }
 }
+
+#[test]
+fn test_finalize_saved_payload_is_exact_and_path_bound() -> PlatformResult<()> {
+    let mut valid = control_envelope(object([
+        ("operation", string("finalize_saved")),
+        ("workbook_path", string(WORKBOOK_PATH)),
+    ]));
+    valid.message_kind = MessageKind::FinalizeSaved;
+    let parsed = parse_control_payload(&valid)?;
+    assert!(matches!(
+        parsed,
+        ControlPayload::FinalizeSaved { workbook_path } if workbook_path == WORKBOOK_PATH
+    ));
+
+    for payload in [
+        object([
+            ("operation", string("finalize_saved")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+            ("shadow_id", string("host-supplied")),
+        ]),
+        object([
+            ("operation", string("finalize_saved")),
+            ("workbook_path", string(r"\\server\share\book.xlsx")),
+        ]),
+        object([
+            ("operation", string("finalize_saved")),
+            ("workbook_path", string(r"C:\work\book.xlsm")),
+        ]),
+        object([("operation", string("finalize_saved"))]),
+        object([
+            ("operation", string("rollback")),
+            ("workbook_path", string(WORKBOOK_PATH)),
+        ]),
+    ] {
+        let mut invalid = control_envelope(payload);
+        invalid.message_kind = MessageKind::FinalizeSaved;
+        let error = parse_control_payload(&invalid)
+            .err()
+            .ok_or_else(|| control_invalid("malformed finalize_saved payload was accepted"))?;
+        assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
+    }
+    Ok(())
+}

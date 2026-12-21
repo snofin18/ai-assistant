@@ -596,7 +596,7 @@ fn local_control_wire(
     helper_identity: &LocalControlPayload,
 ) -> PlatformResult<WireMessage> {
     let envelope = object_payload!(
-        "schema_version" => scalar_value!(1_u64),
+        "schema_version" => scalar_value!(2_u64),
         "message_kind" => scalar_value!(message_kind),
         "request_id" => scalar_value!(request_id),
         "task_id" => scalar_value!(466_u64),

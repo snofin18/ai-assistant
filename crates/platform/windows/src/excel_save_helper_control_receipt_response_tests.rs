@@ -448,39 +448,27 @@ fn test_receipt_validation_and_response_cover_named_and_ordinal_ranges() -> Plat
 }
 
 #[test]
-fn test_after_saved_receipt_is_cleared_and_not_leaked_to_later_responses() -> PlatformResult<()> {
-    for kind in [MessageKind::Heartbeat, MessageKind::Close] {
-        let root = ReceiptTestRoot::new()?;
-        let request_id = "task-461-save";
-        let (mut session, _calls) = session_with_receipt(
-            &root.path,
-            valid_save_receipt_json(request_id, WORKBOOK_PATH),
-        )?;
-        prepare_writing(&mut session)?;
-        let execute = a1_execute(request_id);
-        assert_eq!(session.accept(&execute, 100)?, Phase::Saved);
-        let before = journal_records(&root.path)?.len();
-        let later = envelope(kind, "after-saved");
-        let expected_phase = if kind == MessageKind::Heartbeat {
-            Phase::Saved
-        } else {
-            Phase::Closing
-        };
-        assert_eq!(session.accept(&later, 100)?, expected_phase);
-        assert_eq!(session.last_save_receipt, None);
-        let records = journal_records(&root.path)?;
-        assert_eq!(
-            records.len(),
-            before + usize::from(kind != MessageKind::Heartbeat)
-        );
-        for record in records.iter().skip(before) {
-            assert!(record.get("save_receipt").is_none());
-        }
-        let response = accepted_response(&session, &later);
-        assert!(response.save_receipt.is_none());
-        assert_eq!(response.operation, "accepted");
-        assert!(!response.control_closed);
-    }
+fn test_after_saved_receipt_is_cleared_and_not_leaked_to_heartbeat_response() -> PlatformResult<()>
+{
+    let root = ReceiptTestRoot::new()?;
+    let request_id = "task-461-save";
+    let (mut session, _calls) = session_with_receipt(
+        &root.path,
+        valid_save_receipt_json(request_id, WORKBOOK_PATH),
+    )?;
+    prepare_writing(&mut session)?;
+    let execute = a1_execute(request_id);
+    assert_eq!(session.accept(&execute, 100)?, Phase::Saved);
+    let before = journal_records(&root.path)?.len();
+    let later = envelope(MessageKind::Heartbeat, "after-saved");
+    assert_eq!(session.accept(&later, 100)?, Phase::Saved);
+    assert_eq!(session.last_save_receipt, None);
+    assert!(session.saved_receipt_for_rollback.is_some());
+    assert_eq!(journal_records(&root.path)?.len(), before);
+    let response = accepted_response(&session, &later);
+    assert!(response.save_receipt.is_none());
+    assert_eq!(response.operation, "accepted");
+    assert!(!response.control_closed);
     Ok(())
 }
 

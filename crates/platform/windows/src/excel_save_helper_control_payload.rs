@@ -1,8 +1,8 @@
 //! Closed payload parsing for the test-only Excel save-helper control model.
 //!
 //! Responsibilities:
-//! - parse `start_session`, `open_writable`, and `execute_scalar_save` payloads
-//!   before state changes;
+//! - parse `start_session`, `open_writable`, `execute_scalar_save`, `rollback`, and
+//!   `finalize_saved` payloads before state changes;
 //! - bind the workbook path to the control envelope;
 //! - encode the private Excel identity used by phase journals and responses.
 //!
@@ -68,6 +68,7 @@ pub enum ControlPayload<'a> {
     OpenWritable { workbook_path: &'a str },
     ExecuteScalarSave(ExecuteScalarSavePayload<'a>),
     Rollback,
+    FinalizeSaved { workbook_path: &'a str },
     Other,
 }
 
@@ -138,6 +139,7 @@ pub fn parse_control_payload(envelope: &ControlEnvelope) -> PlatformResult<Contr
         MessageKind::OpenWritable => parse_open_writable(&envelope.payload),
         MessageKind::ExecuteScalarSave => parse_execute_scalar_save(&envelope.payload),
         MessageKind::Rollback => parse_rollback(&envelope.payload),
+        MessageKind::FinalizeSaved => parse_finalize_saved(&envelope.payload),
         _ => {
             let fields = envelope
                 .payload
@@ -157,6 +159,18 @@ fn parse_rollback(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>> {
     )?;
     require_operation(fields, MessageKind::Rollback)?;
     Ok(ControlPayload::Rollback)
+}
+
+fn parse_finalize_saved(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>> {
+    let fields = exact_object(
+        payload,
+        &["operation", "workbook_path"],
+        "Excel save helper finalize_saved payload",
+    )?;
+    require_operation(fields, MessageKind::FinalizeSaved)?;
+    let workbook_path = required_string(fields, "workbook_path")?;
+    validate_workbook_path(workbook_path)?;
+    Ok(ControlPayload::FinalizeSaved { workbook_path })
 }
 
 fn parse_start_session(payload: &JsonValue) -> PlatformResult<ControlPayload<'_>> {

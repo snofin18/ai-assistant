@@ -217,6 +217,7 @@ fn journal_binding<'a>(
         excel_identity: identity,
         deadline_utc: envelope.request_deadline_utc,
         save_receipt: None,
+        shadow_disposition: None,
     }
 }
 
@@ -278,6 +279,7 @@ fn test_control_envelope_round_trip_and_closed_message_set() -> PlatformResult<(
         MessageKind::OpenWritable,
         MessageKind::ExecuteScalarSave,
         MessageKind::Rollback,
+        MessageKind::FinalizeSaved,
         MessageKind::Heartbeat,
         MessageKind::Close,
         MessageKind::Shutdown,
@@ -565,6 +567,7 @@ fn test_execute_scalar_save_binds_workbook_before_advancing_phase() -> PlatformR
         .ok_or_else(|| control_invalid("drifted execute_scalar_save path was accepted"))?;
     assert_eq!(error.code(), ErrorCode::ToolInvalidArgs);
     assert_eq!(session.phase, Phase::Writing);
+    assert!(session.has_save_attempt());
     assert_eq!(phase_names(&root.path)?, before);
 
     assert_eq!(
@@ -575,15 +578,11 @@ fn test_execute_scalar_save_binds_workbook_before_advancing_phase() -> PlatformR
 }
 
 #[test]
-fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
+fn test_phase_journal_uses_ordered_create_new_files_for_pre_save_close() -> PlatformResult<()> {
     let root = TestRoot::new()?;
     let mut session = session(&root.path)?;
     assert_eq!(session.accept(&start_envelope("start"), 100)?, Phase::Open);
     assert_eq!(session.accept(&open_envelope("open"), 100)?, Phase::Writing);
-    assert_eq!(
-        session.accept(&execute_scalar_save_envelope("save"), 100)?,
-        Phase::Saved
-    );
     assert_eq!(
         session.accept(&envelope(MessageKind::Close, "close"), 100)?,
         Phase::Closing
@@ -593,14 +592,12 @@ fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
         Phase::Terminal
     );
     let files = journal_files(&root.path)?;
-    assert_eq!(files.len(), 6);
+    assert_eq!(files.len(), 5);
     let phases = phase_names(&root.path)?;
-    let expected = [
-        "starting", "open", "writing", "saved", "closing", "terminal",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let expected = ["starting", "open", "writing", "closing", "terminal"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     assert_eq!(phases, expected);
     assert!(session.journal.published_count <= MAX_ACTIVE_JOURNALS_PER_SESSION);
 
@@ -618,6 +615,10 @@ fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
         .iter()
         .find(|record| record.get("phase").and_then(JsonValue::as_str) == Some("writing"))
         .ok_or_else(|| control_invalid("writing journal is missing"))?;
+    assert!(records.iter().all(|record| {
+        record.get("schema_version").and_then(JsonValue::as_u64)
+            == Some(u64::from(CONTROL_SCHEMA_VERSION))
+    }));
     assert_eq!(
         starting.get("request_id").and_then(JsonValue::as_str),
         Some("start")
@@ -641,6 +642,16 @@ fn test_phase_journal_uses_ordered_create_new_files() -> PlatformResult<()> {
         writing.get("excel_identity"),
         Some(&encode_excel_identity(&excel_identity()))
     );
+    for phase in ["closing", "terminal"] {
+        let record = records
+            .iter()
+            .find(|record| record.get("phase").and_then(JsonValue::as_str) == Some(phase))
+            .ok_or_else(|| control_invalid("close-path journal phase is missing"))?;
+        assert_eq!(
+            record.get("shadow_disposition").and_then(JsonValue::as_str),
+            Some("none")
+        );
+    }
     Ok(())
 }
 
@@ -676,7 +687,7 @@ fn test_open_writable_attempt_latches_before_payload_validation() -> PlatformRes
         ..open_envelope("bad-open")
     };
     assert!(session.accept(&malformed, 100).is_err());
-    assert!(session.open_writable_attempted);
+    assert!(session.has_open_writable_attempt());
     assert_eq!(session.phase, Phase::Open);
     let before = phase_names(&root.path)?;
     assert!(

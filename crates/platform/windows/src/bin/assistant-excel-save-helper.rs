@@ -1,8 +1,5 @@
-//! Standalone Excel save-helper process.
-//!
-//! This binary performs one authenticated `NamedPipe` handshake followed by
-//! the bounded local-control sequence. `open_writable` starts one helper-owned
-//! Excel through the private runner bridge; no model-visible tool is exposed.
+//! Excel save-helper process: one authenticated `NamedPipe` handshake, bounded local-control
+//! sequence, and helper-owned Excel open through the private runner; no tool is exposed.
 
 #![allow(unsafe_code)]
 
@@ -20,6 +17,9 @@ mod excel_save_helper_control;
 #[cfg(windows)]
 #[path = "../excel_save_helper_server.rs"]
 mod excel_save_helper_server;
+#[cfg(windows)]
+#[path = "../excel_save_helper_binary_finalize.rs"]
+mod finalize_runtime;
 
 use std::process::ExitCode;
 
@@ -431,6 +431,14 @@ impl ExcelSaveHelperRollbackExecutor for WindowsExcelSaveHelperRuntime {
             *mutex = None;
         }
         result
+    }
+
+    fn execute_finalize(
+        &mut self,
+        excel_identity: &ExcelIdentity,
+        receipt: &ValidatedSaveReceipt,
+    ) -> PlatformResult<()> {
+        finalize_runtime::execute_finalize(self, excel_identity, receipt)
     }
 }
 
