@@ -1,6 +1,6 @@
 # TASK-473 Excel save-helper v2 control/journal and finalize_saved
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / helper control/journal v2
 - 依赖：ADR-0121 Accepted；TASK-471/TASK-472 Done；ADR-0113/0116/0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -195,13 +195,19 @@ binary 测试和非 ignored 验收支持测试通过；production surface 保持
   journal 失败、缺 receipt、非法退出与 `closing/terminal` disposition 正负测试。
 - [x] 平台 README、Stage 2、PLAN、README、LEDGER 已同步；production Host/Client/recovery、
   ToolBus、`tools.json`、rollback recipe 与 assembly 保持关闭。
-- [ ] 实现 PR / CI / merge / post-merge main CI 证据待独立 Done 回填 PR 完成。
+- [x] 实现 PR / CI / merge / post-merge main CI 证据已记录于第 10 节。
 
 ### 5. 偏差
 
 none；未放宽既有断言或门禁。实现期间修复了 `validate_payload_binding` 对握手消息过早要求
 bound session 的回归，并按 clippy 结果将四个会话标志收敛为有界 `SessionFlags` 位图，未新增
 `#[allow]`、依赖、公共 API 或 schema。
+
+过程偏差：任务 turn rollout shell audit 快照为
+`powershell=222 / bash=9 / cmd=0 / missing=0 / unknown=1`
+（`snapshot_complete=false`，读取期间 rollout 增长；使用 `-AllowGrowth`）。不将非 PowerShell
+调用归零或视为合规；此后所有文件写入、验证、PR/CI、合并与 Done 回填操作均使用
+`apply_patch` 或显式 PowerShell。
 
 ### 6. 更合理做法
 
@@ -234,3 +240,27 @@ bound session 的回归，并按 clippy 结果将四个会话标志收敛为有�
   若 journal 发布失败则保持 `Saved` 且不返回 accepted，后续不得伪造 terminal 或 committed。
 - `SessionFlags` 位图是否保持 `save_attempted` / cleanup incident 的 sticky 语义，且所有
   拒绝路径在 runtime 副作用之前完成。
+
+### 10. Done evidence（2026-12-18）
+
+- 实现 PR：[#1153](https://github.com/snofin18/ai-assistant/pull/1153)，checks 22/22
+  completed（21 success + 1 skipped，0 failed；push run `50753771912`、pull_request run
+  `50753778004`）；合并前为 `MERGEABLE` / `CLEAN`。
+- merge：`9b9381cec366b5aaeb147a2dd57e24f84f99e254` at `2026-12-21T08:00:09Z`；
+  实现分支已删除。
+- post-merge main CI：`50756003889` success（created `2026-12-21T08:00:12Z`，updated
+  `2026-12-21T08:14:15Z`）。
+- 本地门禁：`cargo fmt --all --check`、`cargo clippy -p assistant-platform-windows
+  --all-targets -- -D warnings`、185 个库内 `save_helper` 测试、7 个 binary 测试、26 个
+  supervisor 测试、4 个非 ignored acceptance 测试（2 个真实 Excel 测试保持 ignored）、
+  workspace no-run、`hygiene`、`check-comments`、`card-check`、`docscan`、`refscan`、
+  `check-ledger` 与 `git diff --check` 全部通过。
+- PR 首次 push CI 发现 `check-comments` 两处文档缺失后，在独立提交 `530f396` 补回
+  `ControlSession` 文档注释并补齐 `execute_finalize` 公共项文档；未改变逻辑或放宽门禁。
+- rollout shell audit 快照：`powershell=222 / bash=9 / cmd=0 / missing=0 / unknown=1`
+  （`snapshot_complete=false`，`-AllowGrowth`）；快照后的验证、PR/CI、合并与回填均显式
+  PowerShell。
+- 未修改 production Host/client/recovery、ToolBus、`tools.json`、rollback recipe、
+  assembly、依赖、`Cargo.toml`/`Cargo.lock`、公共 API/schema、Adapter JSON 或运行真实
+  Excel/COM。
+- 本小节不递归记录自己的 Done evidence 回填 PR。
