@@ -66,16 +66,16 @@ pub fn validate_journal_document(
             )));
         }
     };
-    let expected_field_count = if phase == "saved" {
-        JOURNAL_FIELDS.len() + 1
-    } else {
-        JOURNAL_FIELDS.len()
+    let extra_field = match phase {
+        "saved" => Some("save_receipt"),
+        "closing" | "terminal" => Some("shadow_disposition"),
+        _ => None,
     };
-    if fields.len() != expected_field_count
+    if fields.len() != JOURNAL_FIELDS.len() + usize::from(extra_field.is_some())
         || !JOURNAL_FIELDS
             .iter()
             .all(|field| fields.contains_key(*field))
-        || (phase == "saved" && !fields.contains_key("save_receipt"))
+        || extra_field.is_some_and(|field| !fields.contains_key(field))
     {
         return Err(acceptance_error(format!(
             "acceptance journal fields drifted for phase {phase}"
@@ -92,6 +92,13 @@ pub fn validate_journal_document(
     } else if fields.contains_key("save_receipt") {
         return Err(acceptance_error(format!(
             "non-saved journal phase {phase} unexpectedly carries save_receipt"
+        )));
+    }
+    if matches!(phase, "closing" | "terminal")
+        && journal_string(&response, "shadow_disposition")? != "rolled_back"
+    {
+        return Err(acceptance_error(format!(
+            "acceptance journal shadow_disposition drifted for phase {phase}"
         )));
     }
     Ok(phase.to_owned())
@@ -131,7 +138,7 @@ fn validate_journal_header(
     expected_request_id: &str,
     expected: &JournalExpectation<'_>,
 ) -> PlatformResult<()> {
-    if journal_u64(response, "schema_version")? != 1
+    if journal_u64(response, "schema_version")? != 2
         || journal_u64(response, "task_id")? != TASK_ID
         || journal_u64(response, "session_id")? != SESSION_ID
         || journal_string(response, "request_id")? != expected_request_id

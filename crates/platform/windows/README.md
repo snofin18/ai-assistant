@@ -158,12 +158,15 @@
   真实子进程测试捕获 PID、creation FILETIME、executable path，并覆盖错误 Host、
   错误 token、无效参数与二进制成功握手。该骨架不启动 Excel/COM，不实现控制消息、
   journal、save/rollback 或 production Tool surface。
-- **Excel save-helper control envelope / phase journal 仍是 test-only contract**
-  （TASK-424）：私有模块用仓库既有有界 JSON parser 验证七个封闭 message kind、
-  start-session 受信 helper identity 绑定和六相位 journal；journal 使用 create-new、
-  fsync 与每 session 8 文件硬上限。该模块不接 production control loop、不启动
-  Host/helper/Excel/COM，也不增加 ToolBus、`tools.json`、rollback 或 assembly surface；
-  Host launch/recovery 与真实崩溃验收仍待后续卡。
+- **Excel save-helper control envelope / phase journal 是私有 v2 contract**
+  （TASK-424 / TASK-473 / ADR-0121）：用仓库既有有界 JSON parser 验证八个封闭
+  message kind（含 `finalize_saved`）、start-session 受信 helper identity 绑定和六相位
+  journal；journal 使用 create-new、fsync 与每 session 8 文件硬上限。`saved` 必须携带
+  exact 同源 `save_receipt`，`closing/terminal` 必须携带 `shadow_disposition`，旧 v1
+  仅保留历史/测试解析证据；收到任何 `execute_scalar_save` 时先在验证前永久 latch
+  `save_attempted`，`Saved -> close` 与尝试保存后的 `Writing -> close` 均 fail-closed。
+  该私有契约仍不接 production Host supervisor/client，不增加 ToolBus、`tools.json`、
+  rollback recipe 或 assembly surface；Host launch/recovery 继续由后续卡关闭。
 - **Excel save-helper `execute_scalar_save` payload 现在是 exact typed input**
   （TASK-454 / ADR-0120）：私有 payload parser 只接受 exact
   `operation/workbook_path/selector/scalar`，覆盖 scoped named range、A1 name/ordinal、
@@ -281,15 +284,24 @@
  才发布 terminal；server 在发送 terminal response 后有界 drain、关闭 transport 并成功
   退出。42 项 control/runtime 测试与 server 终端 fake-transport 集成测试通过；不启动
   真实 Excel/COM，production surface 继续关闭。
+- **Excel save-helper `finalize_saved` closes committed saves without residual shadows**
+  （TASK-473 / ADR-0121 D6）：真实 Windows runtime 在 stable post-save digest 等于
+  receipt `post_file_sha256` 后，复核 retained shadow id 与 pre/shadow digest，调用
+  `cleanup_verified` 删除 shadow 并确认 `evidence` 返回 `TargetNotFound`；只有 closing
+  journal 发布成功才把 `Saved` 推进到 `Closing(committed)`，再由 `shutdown` 继承同一
+  disposition 到 `Terminal`。rollback 发布 `Closing(rolled_back)`；finalize/rollback 失败
+  返回 typed error 并保留原 phase、saved receipt、journal 与 cleanup incident，不关闭
+  Excel、不改 workbook、不调用 Save，也不开放 production surface。
 - **Excel save-helper real acceptance harness is default-ignored**（TASK-468 /
   ADR-0113 / ADR-0118 / ADR-0120）：`tests/excel_save_helper_real_acceptance.rs`
   启动真实 `assistant-excel-save-helper`，通过认证 local-control IPC 发送
   `start_session -> open_writable -> execute_scalar_save -> heartbeat -> rollback ->
   shutdown`，并在真实临时 `.xlsx` 副本上核验 layered receipt、稳定 post-save digest、
-  精确字节恢复、六个 phase journal、shadow cleanup、helper exit 与最终
+  精确字节恢复、六个 v2 phase journal（`closing/terminal` 必须为
+  `shadow_disposition=rolled_back`）、shadow cleanup、helper exit 与最终
   `EXCEL.EXE=0`，并校验六个 journal 与 helper/Excel identity、request id、workbook
   path、时间戳及 accepted save response/receipt 的同源绑定。普通 `cargo test` 只运行
-  exact payload、配置失败、receipt/journal drift 单测；真实场景需显式
+  exact payload、配置失败、receipt/journal drift、缺失或漂移 disposition 单测；真实场景需显式
   `--ignored` 且人类在场，并先确认 `EXCEL.EXE=0`：
   `$env:EXCEL_SAVE_HELPER_ACCEPTANCE_WORKBOOK = '<local .xlsx>'` 后执行
   `cargo test -p assistant-platform-windows --test excel_save_helper_real_acceptance -- --ignored --nocapture --test-threads=1`。
@@ -302,7 +314,7 @@
   (TASK-425): the real-binary launch tests reuse the fixed CLI, `assistant-ipc` handshake,
   and complete PID/creation FILETIME/executable-path identity. Identity-capture failure,
   timeout, and explicit termination paths reap within bounds. Recovery journal parsing is
-  exact-field schema v1 and never cleans Excel while the helper remains live. This harness
+  exact-field schema v2 and never cleans Excel while the helper remains live. This harness
   does not connect to production Host runtime, task-end caller, COM save, `ToolBus`,
   `tools.json`, rollback, or assembly.
 - **Excel save-helper local-control loop is now real-process test-only** (TASK-434 /
@@ -328,8 +340,8 @@
   involved. Each fixture's `Drop` terminates the verified tree and waits for root and
   descendant PIDs to disappear. This is test-only infrastructure; production watchdog,
   recovery, public APIs, dependencies, and schemas are unchanged.
-- **Excel save-helper phase identity is now a single test-only schema** (TASK-427 /
-  ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
+- **Excel save-helper phase identity is part of the private v2 journal schema** (TASK-427 /
+  TASK-473 / ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
   every phase. `excel_identity` may be `null` only for `starting/open`; it must be
   complete for `writing/saved/closing/terminal`. Recovery never kills Excel from a
   null identity: it waits while the helper matches and otherwise returns incident.

@@ -798,7 +798,7 @@ fn test_save_helper_acceptance_receipt_and_journal_binding_are_exact() -> Platfo
     };
     let pipe_name = "assistant-task468-pipe";
     let journal = format!(
-        r#"{{"schema_version":1,"request_id":"execute-scalar-save","task_id":468,"session_id":468,"helper_identity":{{"process_id":4242,"start_time_100ns":17,"executable_path":"C:\\Program Files\\Assistant\\assistant-excel-save-helper.exe","pipe_nonce":"{pipe_name}"}},"excel_identity":{{"process_id":5252,"start_time_100ns":19,"executable_path":"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE"}},"workbook_path":"C:\\work\\book.xlsx","phase":"saved","created_at_utc":1796889700,"deadline_utc":1796890000,"result_summary":"accepted","save_receipt":{}}}"#,
+        r#"{{"schema_version":2,"request_id":"execute-scalar-save","task_id":468,"session_id":468,"helper_identity":{{"process_id":4242,"start_time_100ns":17,"executable_path":"C:\\Program Files\\Assistant\\assistant-excel-save-helper.exe","pipe_nonce":"{pipe_name}"}},"excel_identity":{{"process_id":5252,"start_time_100ns":19,"executable_path":"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE"}},"workbook_path":"C:\\work\\book.xlsx","phase":"saved","created_at_utc":1796889700,"deadline_utc":1796890000,"result_summary":"accepted","save_receipt":{}}}"#,
         fixture.receipt_json
     );
     let expectation = journal::JournalExpectation {
@@ -820,6 +820,63 @@ fn test_save_helper_acceptance_receipt_and_journal_binding_are_exact() -> Platfo
     if journal::validate_journal_document(&drifted_journal, &expectation).is_ok() {
         return Err(acceptance_error(
             "journal validation accepted a receipt that differs from the save response",
+        ));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn test_save_helper_acceptance_v2_closing_and_terminal_disposition_are_exact() -> PlatformResult<()>
+{
+    let fixture = saved_response_fixture()?;
+    let helper_identity = helper_process::ProcessIdentity {
+        process_id: 4242,
+        start_time_100ns: 17,
+        executable_path: r"C:\Program Files\Assistant\assistant-excel-save-helper.exe".to_owned(),
+    };
+    let excel_identity = helper_process::ProcessIdentity {
+        process_id: 5252,
+        start_time_100ns: 19,
+        executable_path: r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE".to_owned(),
+    };
+    let pipe_name = "assistant-task468-pipe";
+    let closing = format!(
+        r#"{{"schema_version":2,"request_id":"rollback","task_id":468,"session_id":468,"helper_identity":{{"process_id":4242,"start_time_100ns":17,"executable_path":"C:\\Program Files\\Assistant\\assistant-excel-save-helper.exe","pipe_nonce":"{pipe_name}"}},"excel_identity":{{"process_id":5252,"start_time_100ns":19,"executable_path":"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE"}},"workbook_path":"C:\\work\\book.xlsx","phase":"closing","created_at_utc":1796889700,"deadline_utc":1796890000,"result_summary":"accepted","shadow_disposition":"rolled_back"}}"#
+    );
+    let expectation = journal::JournalExpectation {
+        helper_identity: &helper_identity,
+        pipe_name,
+        excel_identity: &excel_identity,
+        workbook_text: FIXTURE_WORKBOOK,
+        save_response: &fixture.response,
+    };
+    if journal::validate_journal_document(&closing, &expectation)? != "closing" {
+        return Err(acceptance_error(
+            "closing journal validation returned another phase",
+        ));
+    }
+    let terminal = closing
+        .replace(r#""request_id":"rollback""#, r#""request_id":"shutdown""#)
+        .replace(r#""phase":"closing""#, r#""phase":"terminal""#);
+    if journal::validate_journal_document(&terminal, &expectation)? != "terminal" {
+        return Err(acceptance_error(
+            "terminal journal validation returned another phase",
+        ));
+    }
+    let missing_disposition = closing.replace(r#","shadow_disposition":"rolled_back""#, "");
+    if journal::validate_journal_document(&missing_disposition, &expectation).is_ok() {
+        return Err(acceptance_error(
+            "closing journal validation accepted a missing disposition",
+        ));
+    }
+    let drifted_disposition = closing.replace(
+        r#""shadow_disposition":"rolled_back""#,
+        r#""shadow_disposition":"committed""#,
+    );
+    if journal::validate_journal_document(&drifted_disposition, &expectation).is_ok() {
+        return Err(acceptance_error(
+            "closing journal validation accepted a drifted disposition",
         ));
     }
     Ok(())

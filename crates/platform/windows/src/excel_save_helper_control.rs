@@ -1,9 +1,10 @@
-//! Private control envelope and durable phase journal for the Excel save helper.
+//! Private v2 control envelope and durable phase journal for the Excel save helper.
 //!
 //! Responsibilities:
 //! - parse and encode the closed ADR-0113 control-message JSON shape;
 //! - bind `start_session` to a trusted helper process identity;
 //! - publish each accepted lifecycle phase with create-new file semantics;
+//! - enforce finalize/rollback/close transitions and shadow-disposition proof;
 //! - allow a bounded control-only clean shutdown before Excel is owned.
 //!
 //! Boundaries:
@@ -16,7 +17,9 @@
 //! 1. message fields are exact and bounded before state changes;
 //! 2. a phase journal is durable before the in-memory phase advances;
 //! 3. one session can retain at most eight phase journal files;
-//! 4. a control-only shutdown never publishes `terminal` or deletes early journal.
+//! 4. a control-only shutdown never publishes `terminal` or deletes early journal;
+//! 5. `Saved` can leave only through verified rollback or finalize, and any save attempt
+//!    permanently forbids the pre-save `close` path.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -29,7 +32,7 @@ use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
-const CONTROL_SCHEMA_VERSION: u16 = 1;
+const CONTROL_SCHEMA_VERSION: u16 = 2;
 const MAX_REQUEST_ID_BYTES: usize = 64;
 const MAX_PIPE_NONCE_BYTES: usize = 128;
 const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
@@ -40,6 +43,8 @@ const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
 
 #[path = "excel_save_helper_control_journal.rs"]
 mod journal;
+#[path = "excel_save_helper_control_lifecycle.rs"]
+mod lifecycle;
 #[path = "excel_save_helper_control_payload.rs"]
 pub mod payload;
 #[path = "excel_save_helper_control_receipt.rs"]
@@ -55,6 +60,7 @@ pub use rollback_runtime::UnavailableRollbackExecutor;
 use journal::PhaseJournalStore;
 #[cfg(test)]
 use journal::{MAX_ACTIVE_JOURNALS_PER_SESSION, journal_io_error};
+use lifecycle::{MessageKind, PhaseTransition, ShadowDisposition, phases_to_publish, transition};
 use payload::{ControlPayload, ExecuteScalarSavePayload, parse_control_payload};
 pub use payload::{ExcelIdentity, encode_excel_identity};
 #[cfg(test)]
@@ -129,51 +135,6 @@ impl ScalarSaveExecutor for UnavailableScalarSaveExecutor {
             ErrorCode::CapabilityMissing,
             "Excel scalar-save executor is not available",
         ))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MessageKind {
-    StartSession,
-    OpenWritable,
-    ExecuteScalarSave,
-    Rollback,
-    Heartbeat,
-    Close,
-    Shutdown,
-}
-
-impl MessageKind {
-    fn parse(raw: &str) -> PlatformResult<Self> {
-        match raw {
-            "start_session" => Ok(Self::StartSession),
-            "open_writable" => Ok(Self::OpenWritable),
-            "execute_scalar_save" => Ok(Self::ExecuteScalarSave),
-            "rollback" => Ok(Self::Rollback),
-            "heartbeat" => Ok(Self::Heartbeat),
-            "close" => Ok(Self::Close),
-            "shutdown" => Ok(Self::Shutdown),
-            "run" | "exec" | "shell" | "powershell" | "macro" | "vba" | "raw_dispatch"
-            | "invoke_member" => Err(PlatformError::new(
-                ErrorCode::PolicyDenied,
-                format!("Excel save helper rejected forbidden operation: {raw}"),
-            )),
-            _ => Err(control_invalid(format!(
-                "unknown Excel save helper message kind: {raw}"
-            ))),
-        }
-    }
-
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::StartSession => "start_session",
-            Self::OpenWritable => "open_writable",
-            Self::ExecuteScalarSave => "execute_scalar_save",
-            Self::Rollback => "rollback",
-            Self::Heartbeat => "heartbeat",
-            Self::Close => "close",
-            Self::Shutdown => "shutdown",
-        }
     }
 }
 
@@ -400,6 +361,7 @@ struct JournalBinding<'a> {
     excel_identity: Option<&'a ExcelIdentity>,
     deadline_utc: u64,
     save_receipt: Option<&'a ValidatedSaveReceipt>,
+    shadow_disposition: Option<ShadowDisposition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -430,6 +392,30 @@ impl BoundSession {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct SessionFlags(u8);
+
+impl SessionFlags {
+    const OPEN_WRITABLE_ATTEMPTED: Self = Self(1);
+    const SAVE_ATTEMPTED: Self = Self(2);
+    const CONTROL_CLOSED: Self = Self(4);
+    const CLEANUP_INCIDENT: Self = Self(8);
+
+    const fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+
+    const fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    const fn take(&mut self, flag: Self) -> bool {
+        let was_set = self.contains(flag);
+        self.0 &= !flag.0;
+        was_set
+    }
+}
+
 /// Single-helper control state and its bounded phase journal.
 ///
 /// The trusted helper identity is fixed at construction. `accept` validates
@@ -441,9 +427,8 @@ pub struct ControlSession {
     bound_session: Option<BoundSession>,
     excel_identity: Option<ExcelIdentity>,
     runtime: Box<dyn ExcelSaveHelperRuntime>,
-    open_writable_attempted: bool,
-    control_closed: bool,
-    cleanup_incident: bool,
+    flags: SessionFlags,
+    shadow_disposition: Option<ShadowDisposition>,
     accepted_request_ids: VecDeque<String>,
     last_save_receipt: Option<ValidatedSaveReceipt>,
     saved_receipt_for_rollback: Option<ValidatedSaveReceipt>,
@@ -463,9 +448,8 @@ impl ControlSession {
             bound_session: None,
             excel_identity: None,
             runtime,
-            open_writable_attempted: false,
-            control_closed: false,
-            cleanup_incident: false,
+            flags: SessionFlags::default(),
+            shadow_disposition: None,
             accepted_request_ids: VecDeque::new(),
             last_save_receipt: None,
             saved_receipt_for_rollback: None,
@@ -497,7 +481,7 @@ impl ControlSession {
     }
 
     fn validate_request_sequence(&self, envelope: &ControlEnvelope) -> PlatformResult<()> {
-        if self.control_closed {
+        if self.flags.contains(SessionFlags::CONTROL_CLOSED) {
             return Err(control_invalid(
                 "Excel save helper received a request after control-only clean shutdown",
             ));
@@ -545,6 +529,14 @@ impl ControlSession {
         Ok(())
     }
 
+    const fn has_open_writable_attempt(&self) -> bool {
+        self.flags.contains(SessionFlags::OPEN_WRITABLE_ATTEMPTED)
+    }
+
+    const fn has_save_attempt(&self) -> bool {
+        self.flags.contains(SessionFlags::SAVE_ATTEMPTED)
+    }
+
     fn resolve_journal_values(
         &self,
         envelope: &ControlEnvelope,
@@ -571,15 +563,17 @@ impl ControlSession {
     }
 
     fn validate_payload_binding(&self, payload: &ControlPayload<'_>) -> PlatformResult<()> {
-        let ControlPayload::ExecuteScalarSave(save) = payload else {
-            return Ok(());
+        let workbook_path = match payload {
+            ControlPayload::ExecuteScalarSave(save) => save.workbook_path,
+            ControlPayload::FinalizeSaved { workbook_path } => workbook_path,
+            _ => return Ok(()),
         };
         let bound = self.bound_session.as_ref().ok_or_else(|| {
             control_invalid("Excel save helper request arrived before start_session")
         })?;
-        if bound.workbook_path != save.workbook_path {
+        if bound.workbook_path != workbook_path {
             return Err(control_invalid(
-                "Excel save helper execute_scalar_save workbook path drifted from start_session",
+                "Excel save helper request workbook path drifted from start_session",
             ));
         }
         Ok(())
@@ -617,7 +611,9 @@ impl ControlSession {
         let excel_identity = match self.runtime.open_writable(Path::new(&workbook_path)) {
             Ok(excel_identity) => excel_identity,
             Err(error) => {
-                self.cleanup_incident = self.runtime.take_cleanup_incident();
+                if self.runtime.take_cleanup_incident() {
+                    self.flags.insert(SessionFlags::CLEANUP_INCIDENT);
+                }
                 return Err(error);
             }
         };
@@ -625,7 +621,7 @@ impl ControlSession {
             return match self.runtime.cleanup_open() {
                 Ok(()) => Err(error),
                 Err(cleanup_error) => {
-                    self.cleanup_incident = true;
+                    self.flags.insert(SessionFlags::CLEANUP_INCIDENT);
                     Err(PlatformError::new(
                         ErrorCode::Fatal,
                         format!("{error}; invalid identity cleanup failed: {cleanup_error}"),
@@ -667,7 +663,12 @@ impl ControlSession {
         if envelope.message_kind == MessageKind::OpenWritable {
             // The attempt latch is intentionally set before payload validation:
             // a malformed attempt must still prevent a later control-only close.
-            self.open_writable_attempted = true;
+            self.flags.insert(SessionFlags::OPEN_WRITABLE_ATTEMPTED);
+        }
+        if envelope.message_kind == MessageKind::ExecuteScalarSave {
+            // A save attempt can partially mutate workbook state before returning an
+            // error. Latch it before validation so no later `close` can imply commit.
+            self.flags.insert(SessionFlags::SAVE_ATTEMPTED);
         }
         envelope.validate(now_utc)?;
         self.validate_request_sequence(envelope)?;
@@ -677,15 +678,22 @@ impl ControlSession {
         let is_control_only_shutdown = envelope.message_kind == MessageKind::Shutdown
             && self.phase == Phase::Open
             && self.excel_identity.is_none()
-            && !self.open_writable_attempted;
+            && !self.has_open_writable_attempt();
         if is_control_only_shutdown {
-            self.control_closed = true;
+            self.flags.insert(SessionFlags::CONTROL_CLOSED);
             self.accepted_request_ids
                 .push_back(envelope.request_id.clone());
             return Ok(self.phase);
         }
-        let next_phase = transition(self.phase, envelope.message_kind)?;
+        let transition: PhaseTransition = transition(
+            self.phase,
+            envelope.message_kind,
+            self.has_save_attempt(),
+            self.shadow_disposition,
+        )?;
+        let next_phase = transition.next_phase;
         self.execute_rollback_for_request(envelope.message_kind)?;
+        self.execute_finalize_for_request(envelope.message_kind)?;
         self.prepare_terminal_cleanup(next_phase)?;
         let save_receipt_json = self.execute_scalar_save_for_request(
             &envelope.request_id,
@@ -715,6 +723,7 @@ impl ControlSession {
             excel_identity: excel_identity.as_ref(),
             deadline_utc: envelope.request_deadline_utc,
             save_receipt: accepted_save_receipt.as_ref(),
+            shadow_disposition: transition.journal_disposition,
         };
         self.publish_phases_with_cleanup(phases, &binding, now_utc, opened_writable.is_some())?;
         if envelope.message_kind == MessageKind::StartSession {
@@ -724,6 +733,11 @@ impl ControlSession {
             self.excel_identity = Some(opened_identity);
         }
         self.phase = next_phase;
+        if matches!(next_phase, Phase::Closing | Phase::Terminal)
+            && let Some(disposition) = transition.journal_disposition
+        {
+            self.shadow_disposition = Some(disposition);
+        }
         self.track_saved_receipt(next_phase, accepted_save_receipt.as_ref());
         self.last_save_receipt = accepted_save_receipt;
         self.accepted_request_ids
@@ -747,7 +761,7 @@ impl ControlSession {
         match self.runtime.cleanup_open() {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.cleanup_incident = true;
+                self.flags.insert(SessionFlags::CLEANUP_INCIDENT);
                 Err(error)
             }
         }
@@ -755,39 +769,6 @@ impl ControlSession {
 
     pub(super) const fn phase_name(&self) -> &'static str {
         self.phase.as_str()
-    }
-}
-
-fn phases_to_publish(current: Phase, kind: MessageKind, next: Phase) -> Vec<Phase> {
-    match (current, kind) {
-        (Phase::Starting, MessageKind::StartSession) => vec![Phase::Starting, Phase::Open],
-        (_, MessageKind::Heartbeat) => Vec::new(),
-        _ => vec![next],
-    }
-}
-
-fn transition(current: Phase, kind: MessageKind) -> PlatformResult<Phase> {
-    if kind == MessageKind::Heartbeat {
-        return if current == Phase::Terminal {
-            Err(control_invalid(
-                "Excel save helper received a request after terminal",
-            ))
-        } else {
-            Ok(current)
-        };
-    }
-    match (current, kind) {
-        (Phase::Starting, MessageKind::StartSession) => Ok(Phase::Open),
-        (Phase::Open, MessageKind::OpenWritable) => Ok(Phase::Writing),
-        (Phase::Writing, MessageKind::ExecuteScalarSave) => Ok(Phase::Saved),
-        (Phase::Saved, MessageKind::Rollback | MessageKind::Close) => Ok(Phase::Closing),
-        (Phase::Closing, MessageKind::Shutdown) => Ok(Phase::Terminal),
-        (Phase::Terminal, _) => Err(control_invalid(
-            "Excel save helper received a request after terminal",
-        )),
-        _ => Err(control_invalid(format!(
-            "invalid Excel save helper transition: {current:?} -> {kind:?}"
-        ))),
     }
 }
 
@@ -873,3 +854,7 @@ mod receipt_response_tests;
 #[cfg(test)]
 #[path = "excel_save_helper_control_receipt_test_support.rs"]
 mod receipt_test_support;
+
+#[cfg(test)]
+#[path = "excel_save_helper_control_finalize_tests.rs"]
+mod finalize_tests;

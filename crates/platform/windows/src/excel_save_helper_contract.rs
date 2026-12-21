@@ -16,7 +16,7 @@ const MAX_PIPE_NONCE_BYTES: usize = 128;
 const MAX_HELPER_EXECUTABLE_PATH_BYTES: usize = 32_768;
 const MAX_CONTROL_PAYLOAD_BYTES: usize = 262_144;
 const MAX_ACCEPTED_REQUEST_IDS: usize = 64;
-const CONTRACT_SCHEMA_VERSION: u16 = 1;
+const CONTRACT_SCHEMA_VERSION: u16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MessageKind {
@@ -24,6 +24,7 @@ enum MessageKind {
     OpenWritable,
     ExecuteScalarSave,
     Rollback,
+    FinalizeSaved,
     Heartbeat,
     Close,
     Shutdown,
@@ -36,6 +37,7 @@ impl MessageKind {
             "open_writable" => Ok(Self::OpenWritable),
             "execute_scalar_save" => Ok(Self::ExecuteScalarSave),
             "rollback" => Ok(Self::Rollback),
+            "finalize_saved" => Ok(Self::FinalizeSaved),
             "heartbeat" => Ok(Self::Heartbeat),
             "close" => Ok(Self::Close),
             "shutdown" => Ok(Self::Shutdown),
@@ -143,6 +145,7 @@ impl BoundSession {
 struct ContractMachine {
     phase: Phase,
     bound_session: Option<BoundSession>,
+    save_attempted: bool,
     accepted_request_ids: VecDeque<String>,
 }
 
@@ -151,6 +154,7 @@ impl ContractMachine {
         Self {
             phase: Phase::Starting,
             bound_session: None,
+            save_attempted: false,
             accepted_request_ids: VecDeque::new(),
         }
     }
@@ -160,6 +164,9 @@ impl ContractMachine {
     }
 
     fn accept(&mut self, message: ControlMessage<'_>, now_utc: u64) -> PlatformResult<Phase> {
+        if message.kind == MessageKind::ExecuteScalarSave {
+            self.save_attempted = true;
+        }
         message.validate(now_utc)?;
         if self
             .accepted_request_ids
@@ -198,7 +205,7 @@ impl ContractMachine {
             }
         }
 
-        let next_phase = transition(self.phase, message.kind)?;
+        let next_phase = transition(self.phase, message.kind, self.save_attempted)?;
         if message.kind == MessageKind::StartSession {
             self.bound_session = Some(BoundSession::from_message(message));
         }
@@ -209,7 +216,7 @@ impl ContractMachine {
     }
 }
 
-fn transition(current: Phase, kind: MessageKind) -> PlatformResult<Phase> {
+fn transition(current: Phase, kind: MessageKind, save_attempted: bool) -> PlatformResult<Phase> {
     if kind == MessageKind::Heartbeat {
         return if current == Phase::Terminal {
             Err(invalid_contract(
@@ -223,7 +230,8 @@ fn transition(current: Phase, kind: MessageKind) -> PlatformResult<Phase> {
         (Phase::Starting, MessageKind::StartSession) => Phase::Open,
         (Phase::Open, MessageKind::OpenWritable) => Phase::Writing,
         (Phase::Writing, MessageKind::ExecuteScalarSave) => Phase::Saved,
-        (Phase::Saved, MessageKind::Rollback | MessageKind::Close) => Phase::Closing,
+        (Phase::Writing, MessageKind::Close) if !save_attempted => Phase::Closing,
+        (Phase::Saved, MessageKind::Rollback | MessageKind::FinalizeSaved) => Phase::Closing,
         (Phase::Closing, MessageKind::Shutdown) => Phase::Terminal,
         (Phase::Terminal, _) => {
             return Err(invalid_contract(
@@ -397,7 +405,11 @@ fn recovery_action(
     if observation.helper_liveness == LivenessObservation::Exited
         && observation.excel_liveness == LivenessObservation::Exited
     {
-        return Ok(RecoveryAction::CleanupOnly);
+        return Ok(if matches!(journal.phase, Phase::Writing | Phase::Saved) {
+            RecoveryAction::HumanReview
+        } else {
+            RecoveryAction::CleanupOnly
+        });
     }
     if observation.helper_liveness == LivenessObservation::Alive {
         return Ok(RecoveryAction::GracefulConvergence);
@@ -418,7 +430,10 @@ mod tests {
     use super::*;
     use IdentityObservation::{Matches, Mismatch};
     use LivenessObservation::{Alive, Exited};
-    use MessageKind::{Close, ExecuteScalarSave, Heartbeat, OpenWritable, Rollback, Shutdown, StartSession};
+    use MessageKind::{
+        Close, ExecuteScalarSave, FinalizeSaved, Heartbeat, OpenWritable, Rollback, Shutdown,
+        StartSession,
+    };
     use Phase::{Closing, Open, Saved, Starting, Terminal, Writing};
     use RecoveryAction::{CleanupOnly, GracefulConvergence, HumanReview, TerminateOrphanedExcel};
 
@@ -459,7 +474,7 @@ mod tests {
     #[test]
     fn test_closed_message_set_and_control_bounds() -> PlatformResult<()> {
         for kind in ["start_session", "open_writable", "execute_scalar_save", "rollback",
-                     "heartbeat", "close", "shutdown"] {
+                     "finalize_saved", "heartbeat", "close", "shutdown"] {
             assert!(MessageKind::parse(kind).is_ok());
         }
         for kind in ["run", "exec", "shell", "powershell", "macro", "vba", "raw_dispatch",
@@ -501,13 +516,14 @@ mod tests {
     fn test_state_machine_accepts_ordered_paths_and_fails_closed() -> PlatformResult<()> {
         let helper = make_helper(1)?;
         for (kinds, phases) in [
-            ([StartSession, OpenWritable, ExecuteScalarSave, Close, Shutdown], [Open, Writing, Saved, Closing, Terminal]),
-            ([StartSession, OpenWritable, ExecuteScalarSave, Rollback, Shutdown], [Open, Writing, Saved, Closing, Terminal]),
+            (&[StartSession, OpenWritable, ExecuteScalarSave, FinalizeSaved, Shutdown][..], &[Open, Writing, Saved, Closing, Terminal][..]),
+            (&[StartSession, OpenWritable, ExecuteScalarSave, Rollback, Shutdown][..], &[Open, Writing, Saved, Closing, Terminal][..]),
+            (&[StartSession, OpenWritable, Close, Shutdown][..], &[Open, Writing, Closing, Terminal][..]),
         ] {
             let mut machine = ContractMachine::new();
-            for (index, (kind, phase)) in kinds.into_iter().zip(phases).enumerate() {
+            for (index, (kind, phase)) in kinds.iter().zip(phases.iter()).enumerate() {
                 let id = format!("r-{index}");
-                assert_eq!(machine.accept(message(kind, &id, &helper), NOW_UTC)?, phase);
+                assert_eq!(machine.accept(message(*kind, &id, &helper), NOW_UTC)?, *phase);
             }
             assert!(machine.accept(message(Heartbeat, "after", &helper), NOW_UTC).is_err());
         }
@@ -535,6 +551,7 @@ mod tests {
         machine.accept(message(OpenWritable, "open", &helper), NOW_UTC)?;
         machine.accept(message(ExecuteScalarSave, "write", &helper), NOW_UTC)?;
         assert!(machine.accept(message(Shutdown, "skip-close", &helper), NOW_UTC).is_err());
+        assert!(machine.accept(message(Close, "close-after-saved", &helper), NOW_UTC).is_err());
         assert_eq!(machine.phase(), Saved);
         assert_eq!(machine.accepted_request_ids.len(), 3);
         Ok(())
@@ -570,7 +587,7 @@ mod tests {
     fn test_recovery_actions_cover_live_orphan_cleanup_and_human_review() -> PlatformResult<()> {
         assert_eq!(recovery(Saved, Matches, Matches, Alive, Alive)?, GracefulConvergence);
         assert_eq!(recovery(Saved, Matches, Matches, Exited, Alive)?, TerminateOrphanedExcel);
-        assert_eq!(recovery(Saved, Matches, Matches, Exited, Exited)?, CleanupOnly);
+        assert_eq!(recovery(Saved, Matches, Matches, Exited, Exited)?, HumanReview);
         assert_eq!(recovery(Saved, Mismatch, Matches, Alive, Alive)?, HumanReview);
         assert_eq!(recovery(Saved, Matches, Mismatch, Alive, Alive)?, HumanReview);
         assert_eq!(recovery_action(&journal(Saved)?,

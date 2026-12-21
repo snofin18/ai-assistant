@@ -127,10 +127,71 @@ fn render_journal(
     binding: &JournalBinding<'_>,
     created_at_utc: u64,
 ) -> PlatformResult<String> {
+    let mut entries = render_journal_header(phase, binding, created_at_utc);
+    match phase {
+        Phase::Saved => {
+            if binding.shadow_disposition.is_some() {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    "Excel save helper saved journal forbids shadow_disposition",
+                ));
+            }
+            let save_receipt = binding.save_receipt.ok_or_else(|| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    "Excel save helper saved journal requires a validated receipt",
+                )
+            })?;
+            entries.push((
+                "save_receipt".to_owned(),
+                encode_validated_save_receipt(save_receipt),
+            ));
+        }
+        Phase::Closing | Phase::Terminal => {
+            if binding.save_receipt.is_some() {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    "Excel save helper closing journal forbids a second save receipt",
+                ));
+            }
+            let disposition = binding.shadow_disposition.ok_or_else(|| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    "Excel save helper closing journal requires a shadow disposition",
+                )
+            })?;
+            entries.push((
+                "shadow_disposition".to_owned(),
+                string(disposition.as_str()),
+            ));
+        }
+        Phase::Starting | Phase::Open | Phase::Writing => {
+            if binding.save_receipt.is_some() || binding.shadow_disposition.is_some() {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    "Excel save helper early phase journal forbids receipt or disposition",
+                ));
+            }
+        }
+    }
+    let content = encode(&object(entries)) + "\n";
+    if content.len() > MAX_JOURNAL_CONTENT_BYTES {
+        return Err(control_invalid(
+            "Excel save helper journal content exceeds its bound",
+        ));
+    }
+    Ok(content)
+}
+
+fn render_journal_header(
+    phase: Phase,
+    binding: &JournalBinding<'_>,
+    created_at_utc: u64,
+) -> Vec<(String, JsonValue)> {
     let excel_identity = binding
         .excel_identity
         .map_or(JsonValue::Null, encode_excel_identity);
-    let mut entries: Vec<(String, JsonValue)> = vec![
+    vec![
         (
             "schema_version".to_owned(),
             unsigned(u64::from(CONTROL_SCHEMA_VERSION)),
@@ -154,20 +215,7 @@ fn render_journal(
         ("created_at_utc".to_owned(), unsigned(created_at_utc)),
         ("deadline_utc".to_owned(), unsigned(binding.deadline_utc)),
         ("result_summary".to_owned(), string("accepted")),
-    ];
-    if let Some(save_receipt) = binding.save_receipt {
-        entries.push((
-            "save_receipt".to_owned(),
-            encode_validated_save_receipt(save_receipt),
-        ));
-    }
-    let content = encode(&object(entries)) + "\n";
-    if content.len() > MAX_JOURNAL_CONTENT_BYTES {
-        return Err(control_invalid(
-            "Excel save helper journal content exceeds its bound",
-        ));
-    }
-    Ok(content)
+    ]
 }
 
 pub(super) fn encode_validated_save_receipt(receipt: &ValidatedSaveReceipt) -> JsonValue {

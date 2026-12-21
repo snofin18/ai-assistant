@@ -56,6 +56,7 @@ fn assert_executor_failure_does_not_advance(
         .ok_or_else(|| control_invalid("scalar-save executor failure was accepted"))?;
     assert_eq!(error.code(), error_code);
     assert_eq!(session.phase, Phase::Writing);
+    assert!(session.has_save_attempt());
     assert_eq!(session.accepted_request_ids.len(), accepted_before);
     assert_eq!(phase_names(&root.path)?, before);
     Ok(())
