@@ -1,6 +1,6 @@
 # TASK-472 ADR-0121 acceptance and T2.2 production contract alignment
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / ADR acceptance
 - 依赖：TASK-471 Done；ADR-0107、0108、0111、0113、0117、0118、0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -135,14 +135,15 @@ git diff --check
 - [x] `docs/memory/decisions.md` 追加 Accepted 条目，`MEMORY.md` 实测计数同步
   394 行 / 132 条。
 - [x] Stage 2、PLAN、README、LEDGER 与 TASK-472 状态同步。
-- [ ] 全部文档、格式与治理门禁通过，并记录 PR/CI/merge/main CI 证据（PR/CI 待收口）。
+- [x] 全部文档、格式与治理门禁通过，并记录 PR/CI/merge/main CI 证据。
 - [x] 未修改产品代码、测试、依赖、schema、Adapter JSON、ToolBus 或 assembly。
 
 ### 5. 偏差
 
 - 本任务 turn 开始阶段有 2 次只读 `exec_command` 误填 `shell: "bash"`；均未修改任何
-  文件。发现后全部编辑、门禁与后续操作改用显式 PowerShell；最终 rollout 数量由
-  Done evidence backfill 记录。
+  文件。发现后全部编辑、门禁、CI 与后续操作改用显式 PowerShell。任务 turn rollout
+  audit 快照为 `powershell=43 / bash=2 / cmd=0 / missing=0 / unknown=0`
+  （`snapshot_complete=false`；2 次 bash 均为只读调研，未写文件）。
 
 ### 6. 更合理做法
 
@@ -165,3 +166,21 @@ git diff --check
 
 - 确认仅做了 Accepted 状态、文件名、登记/决策索引与进度同步，没有扩大契约语义。
 - 确认已明确 production gate 仍关闭，T2.1/T2.2 与协议/依赖均未改动。
+
+### 10. Done evidence（2026-12-18）
+
+- acceptance PR：[#1151](https://github.com/snofin18/ai-assistant/pull/1151)，
+  checks 22/22 completed（21 success + 1 skipped，0 failed；push run `50740839757`、
+  pull_request run `50740864546`）。
+- merge：`b80df7bd98dbe8118889a92e2a86155433b9b1df` at `2026-12-21T06:22:54Z`。
+- post-merge main CI：`50742445627` success（10 success + 1 skipped，0 failed）。
+- 本地门禁：`adr-index`、`card-check`、`docscan`、`refscan`、`hygiene`、
+  `memory-counts`、`check-ledger`、`cargo fmt --all --check`、`git diff --check`
+  全部通过。
+- ADR-0121 与 `docs/spec/excel-t22-production-tool-host-client.md` 已为 Accepted；
+  `docs/memory/decisions.md` 394 行 / 132 条与 `MEMORY.md` 一致。
+- 未修改产品代码、测试、依赖、schema、Adapter JSON、`tools.json`、rollback recipe、
+  ToolBus、assembly，未启动真实 Excel/COM。
+- rollout audit 快照：`powershell=43 / bash=2 / cmd=0 / missing=0 / unknown=0`；
+  2 次 bash 均为只读调研且未写文件，后续 acceptance、CI 与回填均用显式 PowerShell。
+- 本小节不递归记录自己的 backfill PR。
