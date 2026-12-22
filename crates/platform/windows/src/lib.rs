@@ -74,6 +74,21 @@ pub mod excel_com_runner;
 #[cfg(any(windows, test))]
 pub(crate) mod excel_process;
 #[cfg(windows)]
+#[doc(hidden)]
+pub mod excel_save_helper_client;
+#[cfg(windows)]
+mod excel_save_helper_client_config;
+#[cfg(windows)]
+mod excel_save_helper_client_control;
+#[cfg(windows)]
+mod excel_save_helper_client_payload;
+#[cfg(windows)]
+mod excel_save_helper_client_receipt;
+#[cfg(windows)]
+mod excel_save_helper_client_support;
+#[cfg(windows)]
+mod excel_save_helper_client_validation;
+#[cfg(windows)]
 mod excel_save_helper_recovery_identity;
 #[cfg(windows)]
 mod excel_save_helper_recovery_provider;
@@ -82,6 +97,8 @@ mod excel_save_helper_recovery_runtime;
 #[cfg(any(windows, test))]
 #[doc(hidden)]
 pub mod excel_save_helper_shadow;
+#[cfg(windows)]
+mod excel_save_helper_supervisor;
 #[cfg(windows)]
 pub use excel_save_helper_recovery_provider::WindowsRecoveryProvider;
 #[cfg(all(test, windows))]

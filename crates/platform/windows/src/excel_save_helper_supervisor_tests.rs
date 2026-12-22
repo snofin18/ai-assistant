@@ -1,11 +1,16 @@
 //! Unit tests for the Excel save-helper Host launch request.
 
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use assistant_platform_api::{ErrorCode, PlatformResult};
 
 use super::*;
+use crate::excel_save_helper_recovery_runtime::{
+    CleanControlExpectation, CleanControlObservation, ProcessIdentity as RecoveryProcessIdentity,
+    RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals, decide_recovery_action,
+};
 
 fn launch_request() -> PlatformResult<HelperLaunchRequest> {
     HelperLaunchRequest::new(
@@ -108,5 +113,59 @@ fn test_helper_launch_request_rejects_mapped_remote_shadow_drive() {
     assert_eq!(
         normalize_canonical_shadow_root_target(Path::new(r"\\?\C:\shadow")).ok(),
         Some(PathBuf::from(r"C:\shadow"))
+    );
+}
+
+#[test]
+fn test_supervisor_test_only_recovery_helpers_fail_closed() {
+    let helper_identity = ProcessIdentity {
+        process_id: 4_741,
+        start_time_100ns: 47_410,
+        executable_path: r"C:\helper\assistant-excel-save-helper.exe".to_owned(),
+    };
+    let recovery_helper_identity = RecoveryProcessIdentity {
+        process_id: 4_741,
+        start_time_100ns: 47_410,
+        executable_path: r"C:\helper\assistant-excel-save-helper.exe".to_owned(),
+    };
+    assert_eq!(
+        decide_recovery_action(
+            RecoveryProcessState::Missing,
+            Some(RecoveryProcessState::Missing)
+        ),
+        RecoveryAction::RemoveJournal
+    );
+    let expectation = CleanControlExpectation {
+        start_request_id: "start-474",
+        task_id: 474,
+        session_id: 474,
+        helper_identity: &recovery_helper_identity,
+        pipe_nonce: "assistant-task474-pipe",
+    };
+    let observation = CleanControlObservation {
+        clean_response_observed: false,
+        helper_state: RecoveryProcessState::Missing,
+    };
+    let cleanup_error = cleanup_clean_control_journals(
+        Path::new(r"C:\nonexistent-task474-root"),
+        1,
+        &expectation,
+        observation,
+    )
+    .err();
+    assert_eq!(
+        cleanup_error.map(|error| error.code()),
+        Some(assistant_platform_api::ErrorCode::ToolInvalidArgs)
+    );
+
+    let termination_error = terminate_recovery_excel(
+        &helper_identity,
+        RecoveryProcessState::Matching,
+        RecoveryProcessState::Matching,
+    )
+    .err();
+    assert_eq!(
+        termination_error.map(|error| error.code()),
+        Some(assistant_platform_api::ErrorCode::ToolInvalidArgs)
     );
 }

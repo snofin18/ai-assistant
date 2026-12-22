@@ -12,12 +12,13 @@ pub use crate::excel_save_helper_recovery_identity::{
 #[path = "excel_save_helper_supervisor_recovery.rs"]
 mod implementation;
 
+#[cfg(test)]
+pub use implementation::{
+    CleanControlExpectation, CleanControlObservation, RecoveryHelperIdentity, RecoveryJournal,
+    cleanup_clean_control_journals, encode_recovery_journal_for_tests,
+};
 pub use implementation::{
     RecoveryAction, RecoveryJournalFile, RecoveryPhase, RecoveryProcessState,
     classify_process_identity, decide_recovery_action, load_recovery_journal_files_for_recovery,
     parse_recovery_journal_for_recovery,
-};
-#[cfg(test)]
-pub use implementation::{
-    RecoveryHelperIdentity, RecoveryJournal, encode_recovery_journal_for_tests,
 };
