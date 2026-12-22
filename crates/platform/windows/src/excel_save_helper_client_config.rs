@@ -56,24 +56,8 @@ impl ExcelSaveHelperConfig {
         validate_timeout(timeout)?;
         let helper_executable = validate_local_pe_file(helper_executable, "helper executable")?;
         let host_image = validate_local_pe_file(host_image, "host image")?;
-        let journal_root = validate_local_directory(journal_root, "journal root")?;
-        let shadow_root = validate_local_directory(shadow_root, "shadow root")?;
-        if paths_overlap(&journal_root, &shadow_root) {
-            return Err(invalid_config(
-                "Excel helper journal and shadow roots must not overlap",
-            ));
-        }
-        let repository_root = repository_root_key();
-        for root in [&journal_root, &shadow_root] {
-            if repository_root
-                .as_deref()
-                .is_some_and(|repository| paths_overlap_keys(&normalize_path_key(root), repository))
-            {
-                return Err(invalid_config(
-                    "Excel helper journal and shadow roots must be outside the repository",
-                ));
-            }
-        }
+        let (journal_root, shadow_root) =
+            validate_explicit_helper_roots(journal_root, shadow_root)?;
         Ok(Self {
             helper_executable,
             host_image,
@@ -112,6 +96,41 @@ impl ExcelSaveHelperConfig {
     pub const fn timeout(&self) -> Duration {
         self.timeout
     }
+}
+
+/// Validate the explicit journal and shadow roots shared by Helper and recovery.
+///
+/// Both roots must already be canonical, existing, local, non-reparse
+/// directories outside the source repository and disjoint from one another.
+///
+/// # Errors
+///
+/// Returns `ToolInvalidArgs` for noncanonical, overlapping, reparse, or
+/// repository-resident paths, `CapabilityMissing` when either root is absent,
+/// and `PlatformPermission` when access is denied.
+pub fn validate_explicit_helper_roots(
+    journal_root: &Path,
+    shadow_root: &Path,
+) -> PlatformResult<(PathBuf, PathBuf)> {
+    let journal_root = validate_local_directory(journal_root, "journal root")?;
+    let shadow_root = validate_local_directory(shadow_root, "shadow root")?;
+    if paths_overlap(&journal_root, &shadow_root) {
+        return Err(invalid_config(
+            "Excel helper journal and shadow roots must not overlap",
+        ));
+    }
+    let repository_root = repository_root_key();
+    for root in [&journal_root, &shadow_root] {
+        if repository_root
+            .as_deref()
+            .is_some_and(|repository| paths_overlap_keys(&normalize_path_key(root), repository))
+        {
+            return Err(invalid_config(
+                "Excel helper journal and shadow roots must be outside the repository",
+            ));
+        }
+    }
+    Ok((journal_root, shadow_root))
 }
 
 /// Validate that one helper launch/session timeout is within 100..=30000 ms.

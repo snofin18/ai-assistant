@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
 use super::*;
+use crate::digest::sha256_bytes_fingerprint;
 
 #[test]
 fn test_recovery_provider_terminates_real_controlled_process_tree() -> PlatformResult<()> {
@@ -19,13 +20,24 @@ fn test_recovery_provider_terminates_real_controlled_process_tree() -> PlatformR
     let excel_process_id = excel_identity.process_id;
     let child_process_id = controlled.child_identity.process_id;
     let missing_helper = fake_process_identity(999_999);
-    let files = family_files(
+    let workbook = root.fixture_root().join("controlled-recovery.xlsx");
+    let workbook_bytes = b"controlled recovery workbook fixture";
+    fs::write(&workbook, workbook_bytes).map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("write controlled recovery workbook failed: {error}"),
+        )
+    })?;
+    let workbook_text = workbook.to_string_lossy().into_owned();
+    let pre_digest = sha256_bytes_fingerprint(workbook_bytes);
+    let mut files = family_files(
         &root.path,
         "controlled",
         RecoveryPhase::Closing,
         &missing_helper,
         &excel_identity,
     );
+    set_family_workbook_evidence(&mut files, &workbook_text, &pre_digest, &digest('d'));
     let journal_paths = files
         .iter()
         .map(|file| file.path.clone())
@@ -40,8 +52,8 @@ fn test_recovery_provider_terminates_real_controlled_process_tree() -> PlatformR
         })?;
     }
     let request = request(&root.path, RecoveryMode::Startup, 10_000)?;
-    let receipt =
-        sweep_with_operations(&request, &WindowsRecoveryOperations, unix_time_seconds()?)?;
+    let operations = WindowsRecoveryOperations::new(root.shadow_root().to_path_buf());
+    let receipt = sweep_with_operations(&request, &operations, unix_time_seconds()?)?;
     assert!(receipt.is_clean());
     assert_eq!(receipt.terminated_process_tree_count(), 1);
     assert!(journal_paths.iter().all(|path| !path.exists()));

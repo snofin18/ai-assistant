@@ -15,9 +15,17 @@ use crate::cdp::{JsonValue, parse};
 #[cfg(test)]
 use crate::cdp::{encode, object, string, unsigned};
 
+#[path = "excel_save_helper_recovery_receipt.rs"]
+mod receipt;
+pub use receipt::RecoverySaveReceipt;
+#[cfg(test)]
+use receipt::encode_recovery_save_receipt_for_tests;
+#[cfg(test)]
+pub use receipt::{RecoveryResolvedRange, RecoveryWorksheet};
+
 use super::{ProcessIdentity, same_image_path, supervisor_invalid, supervisor_path_io_error};
 
-const RECOVERY_SCHEMA_VERSION: u16 = 1;
+const RECOVERY_SCHEMA_VERSION: u16 = 2;
 const MAX_REQUEST_ID_BYTES: usize = 64;
 const MAX_PIPE_NONCE_BYTES: usize = 128;
 const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
@@ -25,6 +33,47 @@ const MAX_RESULT_SUMMARY_BYTES: usize = 256;
 const MAX_RECOVERY_JOURNAL_BYTES: usize = 131_072;
 const MAX_RECOVERY_JOURNALS: usize = 8;
 const MAX_RECOVERY_FAMILY_FILES: usize = MAX_RECOVERY_JOURNALS * 6;
+const BASE_JOURNAL_FIELDS: [&str; 11] = [
+    "schema_version",
+    "request_id",
+    "task_id",
+    "session_id",
+    "helper_identity",
+    "excel_identity",
+    "workbook_path",
+    "phase",
+    "created_at_utc",
+    "deadline_utc",
+    "result_summary",
+];
+const SAVED_JOURNAL_FIELDS: [&str; 12] = [
+    "schema_version",
+    "request_id",
+    "task_id",
+    "session_id",
+    "helper_identity",
+    "excel_identity",
+    "workbook_path",
+    "phase",
+    "created_at_utc",
+    "deadline_utc",
+    "result_summary",
+    "save_receipt",
+];
+const CLOSING_JOURNAL_FIELDS: [&str; 12] = [
+    "schema_version",
+    "request_id",
+    "task_id",
+    "session_id",
+    "helper_identity",
+    "excel_identity",
+    "workbook_path",
+    "phase",
+    "created_at_utc",
+    "deadline_utc",
+    "result_summary",
+    "shadow_disposition",
+];
 
 /// Stable phase stored in one bounded Excel save-helper journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,10 +131,40 @@ impl RecoveryHelperIdentity {
     }
 }
 
+/// Shadow disposition proven by a closing or terminal v2 journal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryShadowDisposition {
+    None,
+    RolledBack,
+    Committed,
+}
+
+impl RecoveryShadowDisposition {
+    fn parse(raw: &str) -> PlatformResult<Self> {
+        match raw {
+            "none" => Ok(Self::None),
+            "rolled_back" => Ok(Self::RolledBack),
+            "committed" => Ok(Self::Committed),
+            _ => Err(supervisor_invalid(format!(
+                "unknown recovery shadow disposition: {raw}"
+            ))),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::RolledBack => "rolled_back",
+            Self::Committed => "committed",
+        }
+    }
+}
+
 /// Bounded recovery journal read from helper-owned durable storage.
 ///
 /// Validation checks exact schema version, request/task/session ids, the
-/// phase-specific Excel identity rule, workbook path shape, and deadline.
+/// phase-specific Excel identity/evidence rules, workbook path shape, and deadline.
 /// Parsing and validation have no side effects and are idempotent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryJournal {
@@ -99,6 +178,8 @@ pub struct RecoveryJournal {
     pub created_at_utc: u64,
     pub deadline_utc: u64,
     pub result_summary: String,
+    pub save_receipt: Option<RecoverySaveReceipt>,
+    pub shadow_disposition: Option<RecoveryShadowDisposition>,
 }
 
 impl RecoveryJournal {
@@ -152,6 +233,57 @@ impl RecoveryJournal {
                 "recovery journal result summary exceeds its bound",
             ));
         }
+        self.validate_evidence_shape()?;
+        Ok(())
+    }
+
+    pub(crate) fn validate_evidence_shape(&self) -> PlatformResult<()> {
+        match self.phase {
+            RecoveryPhase::Saved => {
+                if self.shadow_disposition.is_some() {
+                    return Err(supervisor_invalid(
+                        "recovery saved journal forbids shadow_disposition",
+                    ));
+                }
+                let receipt = self.save_receipt.as_ref().ok_or_else(|| {
+                    supervisor_invalid("recovery saved journal requires save_receipt")
+                })?;
+                if receipt.receipt_id != self.request_id {
+                    return Err(supervisor_invalid(
+                        "recovery saved journal receipt id drifted",
+                    ));
+                }
+                if receipt.workbook_path != self.workbook_path {
+                    return Err(supervisor_invalid(
+                        "recovery saved journal receipt workbook path drifted",
+                    ));
+                }
+                if receipt.shadow_file_sha256 != receipt.pre_file_sha256 {
+                    return Err(supervisor_invalid(
+                        "recovery saved journal receipt shadow digest drifted",
+                    ));
+                }
+            }
+            RecoveryPhase::Closing | RecoveryPhase::Terminal => {
+                if self.save_receipt.is_some() {
+                    return Err(supervisor_invalid(
+                        "recovery closing/terminal journal forbids save_receipt",
+                    ));
+                }
+                if self.shadow_disposition.is_none() {
+                    return Err(supervisor_invalid(
+                        "recovery closing/terminal journal requires shadow_disposition",
+                    ));
+                }
+            }
+            RecoveryPhase::Starting | RecoveryPhase::Open | RecoveryPhase::Writing => {
+                if self.save_receipt.is_some() || self.shadow_disposition.is_some() {
+                    return Err(supervisor_invalid(
+                        "recovery early/writing journal forbids receipt or shadow_disposition",
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -195,7 +327,7 @@ pub fn classify_process_identity(
 pub enum RecoveryAction {
     WaitForHelper,
     TerminateExcel,
-    RemoveJournal,
+    CheckJournalProof,
     Incident,
 }
 
@@ -206,211 +338,17 @@ pub struct RecoveryJournalFile {
     pub journal: RecoveryJournal,
 }
 
-/// Complete identity that a clean control-only shutdown must match.
 #[cfg(test)]
-#[derive(Debug, Clone, Copy)]
-pub struct CleanControlExpectation<'value> {
-    pub start_request_id: &'value str,
-    pub task_id: u64,
-    pub session_id: u64,
-    pub helper_identity: &'value ProcessIdentity,
-    pub pipe_nonce: &'value str,
-}
-
-/// Observations required before early journal deletion is considered.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CleanControlObservation {
-    pub clean_response_observed: bool,
-    pub helper_state: RecoveryProcessState,
-}
-
-/// Remove exactly two matching early journals after a validated clean close.
-///
-/// This test-only function performs one final identity and phase check over the
-/// loaded files, removes only direct journal files, and verifies each path is
-/// absent. It never deletes the root directory or recurses.
-///
-/// # Errors
-/// Returns `ToolInvalidArgs` when the clean response is absent, the helper is
-/// not fully exited, or any journal identity/shape drifts. Returns `Fatal` when
-/// deletion is partial or a removed file remains observable.
-#[cfg(test)]
-pub fn cleanup_clean_control_journals(
-    root: &Path,
-    now_utc: u64,
-    expectation: &CleanControlExpectation<'_>,
-    observation: CleanControlObservation,
-) -> PlatformResult<Vec<PathBuf>> {
-    cleanup_clean_control_journals_with_remover(root, now_utc, expectation, observation, |path| {
-        fs::remove_file(path)
-    })
-}
+#[path = "excel_save_helper_recovery_clean_control.rs"]
+mod clean_control;
 
 #[cfg(test)]
-fn cleanup_clean_control_journals_with_remover(
-    root: &Path,
-    now_utc: u64,
-    expectation: &CleanControlExpectation<'_>,
-    observation: CleanControlObservation,
-    mut remove_file: impl FnMut(&Path) -> std::io::Result<()>,
-) -> PlatformResult<Vec<PathBuf>> {
-    validate_clean_control_observation(observation)?;
-    validate_clean_control_expectation(expectation)?;
-    let journals = load_recovery_journal_files(root, now_utc)?;
-    validate_clean_control_journal_set(&journals, expectation)?;
-
-    let mut removed = Vec::new();
-    for journal in &journals {
-        if let Err(error) = remove_file(&journal.path) {
-            let remaining = remaining_journal_paths(&journals);
-            return Err(PlatformError::new(
-                ErrorCode::Fatal,
-                format!(
-                    "clean-control journal cleanup was partial: removed={}; remaining={}; error={error}",
-                    format_paths(&removed),
-                    format_paths(&remaining)
-                ),
-            ));
-        }
-        removed.push(journal.path.clone());
-    }
-
-    let remaining = remaining_journal_paths(&journals);
-    if !remaining.is_empty() {
-        return Err(PlatformError::new(
-            ErrorCode::Fatal,
-            format!(
-                "clean-control journal cleanup did not remove every verified file: removed={}; remaining={}",
-                format_paths(&removed),
-                format_paths(&remaining)
-            ),
-        ));
-    }
-    Ok(removed)
-}
+pub use clean_control::{
+    CleanControlExpectation, CleanControlObservation, cleanup_clean_control_journals,
+};
 
 #[cfg(test)]
-fn validate_clean_control_observation(observation: CleanControlObservation) -> PlatformResult<()> {
-    if !observation.clean_response_observed {
-        return Err(supervisor_invalid(
-            "clean-control journal cleanup requires an observed control_closed response",
-        ));
-    }
-    if observation.helper_state != RecoveryProcessState::Missing {
-        return Err(supervisor_invalid(
-            "clean-control journal cleanup requires a fully exited helper identity",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn validate_clean_control_expectation(
-    expectation: &CleanControlExpectation<'_>,
-) -> PlatformResult<()> {
-    if expectation.start_request_id.is_empty()
-        || expectation.start_request_id.len() > MAX_REQUEST_ID_BYTES
-        || !expectation
-            .start_request_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err(supervisor_invalid(
-            "clean-control start request id is invalid",
-        ));
-    }
-    if expectation.task_id == 0 || expectation.session_id == 0 {
-        return Err(supervisor_invalid(
-            "clean-control task and session ids must be non-zero",
-        ));
-    }
-    RecoveryHelperIdentity {
-        process: expectation.helper_identity.clone(),
-        pipe_nonce: expectation.pipe_nonce.to_owned(),
-    }
-    .validate()
-}
-
-#[cfg(test)]
-fn validate_clean_control_journal_set(
-    journals: &[RecoveryJournalFile],
-    expectation: &CleanControlExpectation<'_>,
-) -> PlatformResult<()> {
-    let starting_count = journals
-        .iter()
-        .filter(|record| record.journal.phase == RecoveryPhase::Starting)
-        .count();
-    let open_count = journals
-        .iter()
-        .filter(|record| record.journal.phase == RecoveryPhase::Open)
-        .count();
-    if journals.len() != 2 || starting_count != 1 || open_count != 1 {
-        return Err(supervisor_invalid(
-            "clean-control cleanup requires exactly one starting and one open journal",
-        ));
-    }
-
-    for record in journals {
-        let journal = &record.journal;
-        if journal.request_id != expectation.start_request_id {
-            return Err(supervisor_invalid(
-                "clean-control journal request id does not match the observed session",
-            ));
-        }
-        if journal.task_id != expectation.task_id || journal.session_id != expectation.session_id {
-            return Err(supervisor_invalid(
-                "clean-control journal task or session id does not match the observed session",
-            ));
-        }
-        if journal.helper_identity.pipe_nonce != expectation.pipe_nonce {
-            return Err(supervisor_invalid(
-                "clean-control journal helper pipe nonce does not match the observed session",
-            ));
-        }
-        if journal.helper_identity.process.process_id != expectation.helper_identity.process_id
-            || journal.helper_identity.process.start_time_100ns
-                != expectation.helper_identity.start_time_100ns
-            || !same_image_path(
-                &journal.helper_identity.process.executable_path,
-                &expectation.helper_identity.executable_path,
-            )
-        {
-            return Err(supervisor_invalid(
-                "clean-control journal helper identity does not match the observed session",
-            ));
-        }
-        if journal.excel_identity.is_some()
-            || !matches!(journal.phase, RecoveryPhase::Starting | RecoveryPhase::Open)
-        {
-            return Err(supervisor_invalid(
-                "clean-control cleanup only permits early journals with null Excel identity",
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn remaining_journal_paths(journals: &[RecoveryJournalFile]) -> Vec<PathBuf> {
-    journals
-        .iter()
-        .filter(|record| record.path.exists())
-        .map(|record| record.path.clone())
-        .collect()
-}
-
-#[cfg(test)]
-fn format_paths(paths: &[PathBuf]) -> String {
-    if paths.is_empty() {
-        return "[]".to_owned();
-    }
-    paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+use clean_control::cleanup_clean_control_journals_with_remover;
 
 /// Decide a fail-closed recovery action from helper and Excel observations.
 ///
@@ -430,7 +368,7 @@ pub const fn decide_recovery_action(
             RecoveryAction::TerminateExcel
         }
         (RecoveryProcessState::Missing, Some(RecoveryProcessState::Missing)) => {
-            RecoveryAction::RemoveJournal
+            RecoveryAction::CheckJournalProof
         }
         (
             RecoveryProcessState::Missing | RecoveryProcessState::Matching,
@@ -475,27 +413,29 @@ fn parse_recovery_journal_with_policy(
 ) -> PlatformResult<RecoveryJournal> {
     validate_recovery_input(input)?;
     let value = parse(input)?;
+    let preview = value
+        .as_object()
+        .ok_or_else(|| supervisor_invalid("recovery journal must be a JSON object"))?;
+    let phase = RecoveryPhase::parse(required_string(preview, "phase")?)?;
     let fields = exact_object(
         &value,
-        &[
-            "schema_version",
-            "request_id",
-            "task_id",
-            "session_id",
-            "helper_identity",
-            "excel_identity",
-            "workbook_path",
-            "phase",
-            "created_at_utc",
-            "deadline_utc",
-            "result_summary",
-        ],
+        expected_journal_fields(phase),
         "Excel save helper recovery journal",
     )?;
     validate_recovery_schema(fields)?;
-    let journal = recovery_journal_from_fields(fields)?;
+    let journal = recovery_journal_from_fields(fields, phase)?;
     journal.validate(now_utc, allow_expired)?;
     Ok(journal)
+}
+
+const fn expected_journal_fields(phase: RecoveryPhase) -> &'static [&'static str] {
+    match phase {
+        RecoveryPhase::Starting | RecoveryPhase::Open | RecoveryPhase::Writing => {
+            &BASE_JOURNAL_FIELDS
+        }
+        RecoveryPhase::Saved => &SAVED_JOURNAL_FIELDS,
+        RecoveryPhase::Closing | RecoveryPhase::Terminal => &CLOSING_JOURNAL_FIELDS,
+    }
 }
 
 fn validate_recovery_input(input: &[u8]) -> PlatformResult<()> {
@@ -520,9 +460,26 @@ fn validate_recovery_schema(fields: &BTreeMap<String, JsonValue>) -> PlatformRes
 
 fn recovery_journal_from_fields(
     fields: &BTreeMap<String, JsonValue>,
+    phase: RecoveryPhase,
 ) -> PlatformResult<RecoveryJournal> {
+    let request_id = required_string(fields, "request_id")?.to_owned();
+    let workbook_path = required_string(fields, "workbook_path")?.to_owned();
+    let save_receipt = match phase {
+        RecoveryPhase::Saved => Some(receipt::parse_recovery_save_receipt(
+            required_value(fields, "save_receipt")?,
+            &request_id,
+            &workbook_path,
+        )?),
+        _ => None,
+    };
+    let shadow_disposition = match phase {
+        RecoveryPhase::Closing | RecoveryPhase::Terminal => Some(RecoveryShadowDisposition::parse(
+            required_string(fields, "shadow_disposition")?,
+        )?),
+        _ => None,
+    };
     Ok(RecoveryJournal {
-        request_id: required_string(fields, "request_id")?.to_owned(),
+        request_id,
         task_id: required_u64(fields, "task_id")?,
         session_id: required_u64(fields, "session_id")?,
         helper_identity: parse_recovery_helper_identity(required_value(
@@ -530,11 +487,13 @@ fn recovery_journal_from_fields(
             "helper_identity",
         )?)?,
         excel_identity: parse_optional_process_identity(required_value(fields, "excel_identity")?)?,
-        workbook_path: required_string(fields, "workbook_path")?.to_owned(),
-        phase: RecoveryPhase::parse(required_string(fields, "phase")?)?,
+        workbook_path,
+        phase,
         created_at_utc: required_u64(fields, "created_at_utc")?,
         deadline_utc: required_u64(fields, "deadline_utc")?,
         result_summary: required_string(fields, "result_summary")?.to_owned(),
+        save_receipt,
+        shadow_disposition,
     })
 }
 
@@ -741,7 +700,7 @@ fn is_valid_local_workbook_path(path: &str) -> bool {
 /// This is a pure test helper and has no production side effects.
 #[cfg(test)]
 pub fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
-    encode(&object([
+    let mut entries = vec![
         (
             "schema_version",
             unsigned(u64::from(RECOVERY_SCHEMA_VERSION)),
@@ -765,7 +724,24 @@ pub fn encode_recovery_journal_for_tests(journal: &RecoveryJournal) -> String {
         ("created_at_utc", unsigned(journal.created_at_utc)),
         ("deadline_utc", unsigned(journal.deadline_utc)),
         ("result_summary", string(journal.result_summary.clone())),
-    ]))
+    ];
+    match journal.phase {
+        RecoveryPhase::Saved => entries.push((
+            "save_receipt",
+            journal
+                .save_receipt
+                .as_ref()
+                .map_or(JsonValue::Null, encode_recovery_save_receipt_for_tests),
+        )),
+        RecoveryPhase::Closing | RecoveryPhase::Terminal => entries.push((
+            "shadow_disposition",
+            journal
+                .shadow_disposition
+                .map_or(JsonValue::Null, |value| string(value.as_str())),
+        )),
+        RecoveryPhase::Starting | RecoveryPhase::Open | RecoveryPhase::Writing => {}
+    }
+    encode(&object(entries))
 }
 
 #[cfg(test)]

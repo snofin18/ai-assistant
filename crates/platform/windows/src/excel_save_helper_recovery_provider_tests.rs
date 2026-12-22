@@ -22,9 +22,11 @@ use assistant_platform_api::{
 };
 
 use super::*;
+use crate::excel_process::process_identity;
 use crate::excel_save_helper_recovery_runtime::{
-    RecoveryHelperIdentity, RecoveryJournal, encode_recovery_journal_for_tests,
-    parse_recovery_journal_for_recovery,
+    RecoveryHelperIdentity, RecoveryJournal, RecoveryJournalFile, RecoveryResolvedRange,
+    RecoverySaveReceipt, RecoveryShadowDisposition, RecoveryWorksheet, classify_process_identity,
+    encode_recovery_journal_for_tests, parse_recovery_journal_for_recovery,
 };
 
 static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
@@ -32,27 +34,40 @@ static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
 struct TestRoot {
     parent_root: PathBuf,
     path: PathBuf,
+    shadow_path: PathBuf,
 }
 
 impl TestRoot {
     fn new() -> PlatformResult<Self> {
         let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
-        let parent_root = std::env::temp_dir().join(format!(
+        let requested_parent = std::env::temp_dir().join(format!(
             "assistant-task442-recovery-{}-{sequence}",
             std::process::id()
         ));
-        let path = parent_root.join("journals");
-        fs::create_dir_all(&path).map_err(|error| {
-            PlatformError::new(
-                ErrorCode::Fatal,
-                format!("create recovery test root failed: {error}"),
-            )
-        })?;
-        Ok(Self { parent_root, path })
+        let path = requested_parent.join("journals");
+        let shadow_path = requested_parent.join("shadows");
+        for directory in [&path, &shadow_path] {
+            fs::create_dir_all(directory).map_err(|error| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("create recovery test root failed: {error}"),
+                )
+            })?;
+        }
+        let parent_root = canonical_test_path(&requested_parent)?;
+        Ok(Self {
+            path: parent_root.join("journals"),
+            shadow_path: parent_root.join("shadows"),
+            parent_root,
+        })
     }
 
     fn fixture_root(&self) -> &Path {
         &self.parent_root
+    }
+
+    fn shadow_root(&self) -> &Path {
+        &self.shadow_path
     }
 }
 
@@ -62,6 +77,19 @@ impl Drop for TestRoot {
             // Test roots are best-effort cleanup after the assertion result is fixed.
         }
     }
+}
+
+fn canonical_test_path(path: &Path) -> PlatformResult<PathBuf> {
+    let canonical = fs::canonicalize(path).map_err(|error| {
+        PlatformError::new(
+            ErrorCode::Fatal,
+            format!("canonicalize recovery test path failed: {error}"),
+        )
+    })?;
+    let text = canonical.to_string_lossy();
+    Ok(text
+        .strip_prefix(r"\\?\")
+        .map_or_else(|| canonical.clone(), PathBuf::from))
 }
 
 #[derive(Debug, Clone)]
@@ -75,7 +103,11 @@ struct FakeOperations {
     files: Vec<RecoveryJournalFile>,
     processes: Mutex<BTreeMap<u32, FakeProcess>>,
     fail_remove_at: Mutex<Option<usize>>,
+    fail_termination: Mutex<bool>,
     removals: Mutex<usize>,
+    workbook_digest: Mutex<Option<String>>,
+    shadow_digest: Mutex<Option<String>>,
+    shadow_root_empty: Mutex<bool>,
 }
 
 impl FakeOperations {
@@ -84,7 +116,11 @@ impl FakeOperations {
             files,
             processes: Mutex::new(BTreeMap::new()),
             fail_remove_at: Mutex::new(None),
+            fail_termination: Mutex::new(false),
             removals: Mutex::new(0),
+            workbook_digest: Mutex::new(Some(digest('a'))),
+            shadow_digest: Mutex::new(None),
+            shadow_root_empty: Mutex::new(true),
         }
     }
 
@@ -93,8 +129,28 @@ impl FakeOperations {
         Ok(())
     }
 
+    fn set_workbook_digest(&self, digest: Option<String>) -> PlatformResult<()> {
+        *lock(&self.workbook_digest)? = digest;
+        Ok(())
+    }
+
+    fn set_shadow_digest(&self, digest: Option<String>) -> PlatformResult<()> {
+        *lock(&self.shadow_digest)? = digest;
+        Ok(())
+    }
+
+    fn set_shadow_root_empty(&self, empty: bool) -> PlatformResult<()> {
+        *lock(&self.shadow_root_empty)? = empty;
+        Ok(())
+    }
+
     fn fail_remove_at(&self, index: usize) -> PlatformResult<()> {
         *lock(&self.fail_remove_at)? = Some(index);
+        Ok(())
+    }
+
+    fn fail_termination(&self) -> PlatformResult<()> {
+        *lock(&self.fail_termination)? = true;
         Ok(())
     }
 
@@ -125,8 +181,7 @@ impl RecoveryOperations for FakeOperations {
     }
 
     fn revalidate_journal(&self, _file: &RecoveryJournalFile, _now_utc: u64) -> PlatformResult<()> {
-        // STUB(TASK-442): fake tests exercise orchestration; the real controlled
-        // process test covers provider file revalidation and termination together.
+        // Fake tests cover orchestration; the controlled-process test covers real IO.
         Ok(())
     }
 
@@ -135,6 +190,12 @@ impl RecoveryOperations for FakeOperations {
         expected: &ProcessIdentity,
         _timeout: Duration,
     ) -> PlatformResult<()> {
+        if *lock(&self.fail_termination)? {
+            return Err(PlatformError::new(
+                ErrorCode::Fatal,
+                "injected recovery termination failure",
+            ));
+        }
         lock(&self.processes)?.insert(expected.process_id, FakeProcess::Missing);
         Ok(())
     }
@@ -153,6 +214,23 @@ impl RecoveryOperations for FakeOperations {
         drop(removals);
         Ok(())
     }
+
+    fn read_workbook_digest(&self, _workbook_path: &Path) -> PlatformResult<String> {
+        lock(&self.workbook_digest)?.clone().ok_or_else(|| {
+            PlatformError::new(
+                ErrorCode::TargetNotFound,
+                "fake recovery workbook digest is absent",
+            )
+        })
+    }
+
+    fn inspect_shadow(&self, _shadow_id: &str) -> PlatformResult<Option<String>> {
+        Ok(lock(&self.shadow_digest)?.clone())
+    }
+
+    fn shadow_root_is_empty(&self) -> PlatformResult<bool> {
+        Ok(*lock(&self.shadow_root_empty)?)
+    }
 }
 
 fn lock<T>(value: &Mutex<T>) -> PlatformResult<MutexGuard<'_, T>> {
@@ -169,12 +247,50 @@ fn fake_process_identity(process_id: u32) -> ProcessIdentity {
     }
 }
 
+fn digest(byte: char) -> String {
+    format!("sha256:{}", byte.to_string().repeat(64))
+}
+
+fn shadow_id() -> String {
+    "b".repeat(64)
+}
+
+fn valid_receipt(request_id: &str, workbook_path: &str) -> RecoverySaveReceipt {
+    RecoverySaveReceipt {
+        receipt_id: request_id.to_owned(),
+        workbook_path: workbook_path.to_owned(),
+        resolved_range: RecoveryResolvedRange::A1 {
+            worksheet: RecoveryWorksheet::Name("Sheet1".to_owned()),
+            a1_address: "$A$1".to_owned(),
+            rows: 1,
+            columns: 1,
+            cell_count: 1,
+        },
+        scalar_kind: "text".to_owned(),
+        scalar_readback_verified: true,
+        workbook_fingerprint_before: digest('b'),
+        workbook_fingerprint_after: digest('c'),
+        pre_file_sha256: digest('a'),
+        post_file_sha256: digest('d'),
+        shadow_id: shadow_id(),
+        shadow_file_sha256: digest('a'),
+        value2_sha256: digest('e'),
+        formula_sha256: digest('f'),
+        saved_at_utc: 1_796_890_000,
+    }
+}
+
 fn journal(
     request_id: &str,
     phase: RecoveryPhase,
     helper: ProcessIdentity,
     excel: Option<ProcessIdentity>,
 ) -> RecoveryJournal {
+    let workbook_path = r"C:\work\book.xlsx".to_owned();
+    let save_receipt =
+        (phase == RecoveryPhase::Saved).then(|| valid_receipt(request_id, &workbook_path));
+    let shadow_disposition = matches!(phase, RecoveryPhase::Closing | RecoveryPhase::Terminal)
+        .then_some(RecoveryShadowDisposition::RolledBack);
     RecoveryJournal {
         request_id: request_id.to_owned(),
         task_id: 7,
@@ -184,11 +300,13 @@ fn journal(
             pipe_nonce: "nonce-441".to_owned(),
         },
         excel_identity: excel,
-        workbook_path: r"C:\work\book.xlsx".to_owned(),
+        workbook_path,
         phase,
         created_at_utc: 1,
         deadline_utc: 10_000_000_000,
         result_summary: "accepted".to_owned(),
+        save_receipt,
+        shadow_disposition,
     }
 }
 
@@ -221,18 +339,35 @@ fn family_files(
     .map(|(index, phase)| {
         let excel_identity =
             (phase_rank(phase) >= phase_rank(RecoveryPhase::Writing)).then(|| excel.to_owned());
-        journal_file(
-            root,
-            &format!("{request_id}-{index}.json"),
-            journal(
-                &format!("{request_id}-{index}"),
-                phase,
-                helper.to_owned(),
-                excel_identity,
-            ),
-        )
+        let mut value = journal(
+            &format!("{request_id}-{index}"),
+            phase,
+            helper.to_owned(),
+            excel_identity,
+        );
+        value.deadline_utc = value
+            .deadline_utc
+            .saturating_add(u64::try_from(index).unwrap_or(0));
+        journal_file(root, &format!("{request_id}-{index}.json"), value)
     })
     .collect()
+}
+
+fn set_family_workbook_evidence(
+    files: &mut [RecoveryJournalFile],
+    workbook_path: &str,
+    pre_digest: &str,
+    post_digest: &str,
+) {
+    for file in files {
+        file.journal.workbook_path = workbook_path.to_owned();
+        if let Some(receipt) = file.journal.save_receipt.as_mut() {
+            receipt.workbook_path = workbook_path.to_owned();
+            receipt.pre_file_sha256 = pre_digest.to_owned();
+            receipt.post_file_sha256 = post_digest.to_owned();
+            receipt.shadow_file_sha256 = pre_digest.to_owned();
+        }
+    }
 }
 
 fn request(root: &Path, mode: RecoveryMode, timeout_ms: u64) -> PlatformResult<RecoveryRequest> {
@@ -259,8 +394,8 @@ fn test_recovery_provider_removes_converged_journal() -> PlatformResult<()> {
     let excel = fake_process_identity(43);
     let operations = FakeOperations::new(family_files(
         &root.path,
-        "write",
-        RecoveryPhase::Writing,
+        "close",
+        RecoveryPhase::Closing,
         &helper,
         &excel,
     ));
@@ -280,7 +415,7 @@ fn test_recovery_provider_removes_converged_journal() -> PlatformResult<()> {
             .map(RecoveryJournalReceipt::action),
         Some(PublicRecoveryAction::RemovedJournal)
     );
-    assert_eq!(operations.removals()?, 3);
+    assert_eq!(operations.removals()?, 5);
     Ok(())
 }
 
@@ -407,7 +542,7 @@ fn test_recovery_provider_reports_partial_cleanup_without_clean_receipt() -> Pla
     let operations = FakeOperations::new(family_files(
         &root.path,
         "partial",
-        RecoveryPhase::Saved,
+        RecoveryPhase::Closing,
         &helper,
         &excel,
     ));
@@ -429,7 +564,7 @@ fn test_recovery_provider_reports_partial_cleanup_without_clean_receipt() -> Pla
             .journals()
             .first()
             .map(RecoveryJournalReceipt::remaining_files),
-        Some(3)
+        Some(4)
     );
     Ok(())
 }
@@ -442,7 +577,7 @@ fn test_recovery_provider_task_end_filters_other_sessions() -> PlatformResult<()
     let mut files = family_files(
         &root.path,
         "matching",
-        RecoveryPhase::Writing,
+        RecoveryPhase::Closing,
         &helper,
         &excel,
     );
@@ -473,7 +608,7 @@ fn test_recovery_provider_task_end_filters_other_sessions() -> PlatformResult<()
     )?;
     assert!(receipt.is_clean());
     assert_eq!(receipt.journals().len(), 1);
-    assert_eq!(operations.removals()?, 3);
+    assert_eq!(operations.removals()?, 5);
     Ok(())
 }
 
@@ -511,14 +646,14 @@ fn test_recovery_provider_rejects_noncanonical_task_end_identifiers() -> Platfor
 
 #[test]
 fn test_recovery_provider_rejects_family_drift_before_actions() -> PlatformResult<()> {
-    for mutation in ["workbook", "nonce", "deadline", "phase-gap"] {
+    for mutation in ["workbook", "nonce", "disposition", "phase-gap"] {
         let root = TestRoot::new()?;
         let helper = fake_process_identity(104);
         let excel = fake_process_identity(105);
         let mut files = family_files(
             &root.path,
             "family-drift",
-            RecoveryPhase::Writing,
+            RecoveryPhase::Closing,
             &helper,
             &excel,
         );
@@ -533,9 +668,9 @@ fn test_recovery_provider_rejects_family_drift_before_actions() -> PlatformResul
                     file.journal.helper_identity.pipe_nonce = "other-nonce".to_owned();
                 }
             }
-            "deadline" => {
+            "disposition" => {
                 if let Some(file) = files.last_mut() {
-                    file.journal.deadline_utc = file.journal.deadline_utc.saturating_add(1);
+                    file.journal.shadow_disposition = None;
                 }
             }
             "phase-gap" => {
@@ -621,6 +756,14 @@ fn test_recovery_parser_accepts_expired_journal_only_in_recovery_mode() {
     let encoded = encode_recovery_journal_for_tests(&journal);
     assert!(parse_recovery_journal_for_recovery(encoded.as_bytes(), 20_000_000_000).is_ok());
 }
+
+#[cfg(test)]
+#[path = "excel_save_helper_recovery_provider_config_tests.rs"]
+mod config_tests;
+
+#[cfg(test)]
+#[path = "excel_save_helper_recovery_provider_v2_tests.rs"]
+mod v2_tests;
 
 #[cfg(windows)]
 #[path = "excel_save_helper_recovery_provider_controlled_process_tests.rs"]

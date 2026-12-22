@@ -133,7 +133,7 @@ fn test_supervisor_test_only_recovery_helpers_fail_closed() {
             RecoveryProcessState::Missing,
             Some(RecoveryProcessState::Missing)
         ),
-        RecoveryAction::RemoveJournal
+        RecoveryAction::CheckJournalProof
     );
     let expectation = CleanControlExpectation {
         start_request_id: "start-474",
