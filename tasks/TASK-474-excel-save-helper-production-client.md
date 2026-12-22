@@ -1,6 +1,6 @@
 # TASK-474 Excel save-helper production client and supervisor
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Host helper supervisor and client
 - 依赖：ADR-0121 Accepted；TASK-471/TASK-472/TASK-473 Done；ADR-0113/0116/0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -219,7 +219,7 @@ recovery provider、ToolBus、`tools.json` 与 assembly 仍关闭。
 - [x] 平台 README、Stage 2、PLAN、README、LEDGER 已同步；recovery provider v2/D8 矩阵、
   Host registry、ToolBus、`tools.json`、rollback recipe、assembly 与真实 Excel/COM
   继续保持关闭。
-- [ ] 实现 PR / CI / merge / post-merge main CI 证据完成（由独立 Done evidence
+- [x] 实现 PR / CI / merge / post-merge main CI 证据完成（由独立 Done evidence
   backfill 卡回填）。
 
 ### 5. 偏差
@@ -264,3 +264,21 @@ PowerShell。
   终止并 reap helper，且 `shutdown` 在 deadline 内等待 exit 后才释放 permit。
 - `excel_save_helper_client_receipt.rs` 对 A1/named-range receipt 的地址、worksheet/
   scope、metrics、fingerprint 与请求绑定均做 exact 校验；`recovery` v2 仍由 TASK-475 补齐。
+
+### 10. Done evidence（2026-12-22）
+
+- 实现 PR：#1168（`codex/task-474-excel-save-helper-production-client`），head
+  `a55028b285b0d8c9d40263ac070f5963c4d81e4f`；checks 11/11 success（CI run
+  `50969886025`）。
+- Merge：`371c05da0f31c469190a2787b5218fd00f91aeb5`（`2026-12-22T04:24:55Z`）。
+- Post-merge main CI：run `50971777554` success（10 success + 1 skipped，
+  0 pending / 0 failed）。
+- Done evidence 回填分支：`codex/task-474-done-evidence`，仅同步本卡、
+  `plans/stage-2-excel.md`、`PLAN.md`、`README.md` 与 `LEDGER.md`，不改实现、依赖或公共契约。
+- 回填树本地门禁：`cargo fmt --all --check`、`cargo clippy -p assistant-platform-windows
+  --all-targets -- -D warnings`（exit 0，仅既有 `unknown_lints` 提示）、lib `save_helper`
+  202 passed、lib `save_helper_client` 12 passed、client binary 3 passed、supervisor
+  binary 30 passed、`handle_discipline` 7 passed、`hygiene` scanned=618/errors=0/warnings=331、
+  `check-comments` scanned=618/errors=0/warnings=80、`card-check` scanned=377/errors=0/warnings=792、
+  `docscan` scanned=888/errors=0/warnings=183、`refscan` scanned=1552/errors=0/warnings=0、
+  `check-ledger` 0 error/0 warning、`git diff --check` exit 0。
