@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use assistant_ipc::{IpcError, LocalControlResponse, WireMessage};
+use assistant_ipc::{
+    IpcError, LocalControlChannel, LocalControlPayload, LocalControlRequestId, LocalControlResponse,
+};
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
 use super::*;
-use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
+use crate::cdp::{JsonValue, object, parse, string, unsigned};
 use crate::excel_save_helper_client_config::normalize_path_key;
+use crate::excel_save_helper_client_validation::convert_json_value;
 
 static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
 
@@ -79,24 +82,14 @@ fn ipc_test_error(error: IpcError) -> PlatformError {
     )
 }
 
-fn json_text(value: &str) -> String {
-    encode(&string(value))
-}
-
 fn control_response(payload: &JsonValue, request_id: &str) -> PlatformResult<LocalControlResponse> {
-    let wire = format!(
-        r#"{{"LocalControlResponse":{{"channel":"excel_save_helper_v1","request_id":{},"payload":{}}}}}"#,
-        json_text(request_id),
-        encode(payload),
-    );
-    let message = WireMessage::from_json(wire.as_bytes()).map_err(ipc_test_error)?;
-    let WireMessage::LocalControlResponse(response) = message else {
-        return Err(PlatformError::new(
-            ErrorCode::Fatal,
-            "test fixture did not decode as LocalControlResponse",
-        ));
-    };
-    Ok(response)
+    let payload = LocalControlPayload::new(convert_json_value(payload)?).map_err(ipc_test_error)?;
+    let request_id = LocalControlRequestId::parse(request_id).map_err(ipc_test_error)?;
+    Ok(LocalControlResponse::new(
+        LocalControlChannel::ExcelSaveHelperV1,
+        request_id,
+        payload,
+    ))
 }
 
 fn helper_identity() -> ProcessIdentity {

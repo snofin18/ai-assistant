@@ -185,6 +185,7 @@ recovery provider、ToolBus、`tools.json` 与 assembly 仍关闭。
   → `30 passed; 0 failed`。
 - `cargo test -p assistant-platform-windows --test excel_save_helper_binary -- --test-threads=1`
   → `7 passed; 0 failed`。
+- `cargo test -p assistant-platform-windows --test handle_discipline` → `7 passed; 0 failed`。
 - `cargo test -p assistant-platform-windows --test excel_save_helper_real_acceptance`
   → `4 passed; 0 failed; 2 ignored`（既有真实 Excel/COM 人类在场项保持 ignored）。
 - `cargo test --workspace --no-run` → exit 0。

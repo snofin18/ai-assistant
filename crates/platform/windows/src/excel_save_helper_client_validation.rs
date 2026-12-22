@@ -8,10 +8,70 @@
 //! - no transport I/O, process launch, filesystem access, or public Tool surface.
 
 use std::collections::BTreeMap;
+use std::iter::FromIterator;
 
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
 use crate::cdp::JsonValue;
+
+/// Convert one repository JSON value into an IPC-compatible JSON value.
+///
+/// The target type is inferred from the caller (for example
+/// `LocalControlPayload::new`) so this module never names the IPC crate's JSON
+/// implementation type. This function is pure and idempotent; it returns
+/// `Fatal` for malformed or non-finite numeric values.
+pub fn convert_json_value<T>(value: &JsonValue) -> PlatformResult<T>
+where
+    T: From<()>
+        + From<bool>
+        + From<i64>
+        + From<u64>
+        + From<f64>
+        + From<String>
+        + From<Vec<T>>
+        + FromIterator<(String, T)>,
+{
+    match value {
+        JsonValue::Null => Ok(T::from(())),
+        JsonValue::Bool(value) => Ok(T::from(*value)),
+        JsonValue::Number(raw) => {
+            if let Ok(value) = raw.parse::<i64>() {
+                return Ok(T::from(value));
+            }
+            if let Ok(value) = raw.parse::<u64>() {
+                return Ok(T::from(value));
+            }
+            let value = raw.parse::<f64>().map_err(|error| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("JSON number is not representable: {error}"),
+                )
+            })?;
+            if !value.is_finite() {
+                return Err(PlatformError::new(
+                    ErrorCode::Fatal,
+                    "JSON number must be finite",
+                ));
+            }
+            Ok(T::from(value))
+        }
+        JsonValue::String(value) => Ok(T::from(value.clone())),
+        JsonValue::Array(items) => {
+            let mut converted = Vec::with_capacity(items.len());
+            for item in items {
+                converted.push(convert_json_value(item)?);
+            }
+            Ok(T::from(converted))
+        }
+        JsonValue::Object(fields) => {
+            let mut converted = Vec::with_capacity(fields.len());
+            for (field, value) in fields {
+                converted.push((field.clone(), convert_json_value(value)?));
+            }
+            Ok(converted.into_iter().collect())
+        }
+    }
+}
 
 /// Validate that `value` is an object with exactly the requested fields.
 ///

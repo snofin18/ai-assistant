@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use assistant_ipc::{
-    IpcError, LocalControlRequest, LocalControlResponse, NamedPipeTransport, Transport,
-    WireMessage, client_handshake, local_control_excel_save_helper_capability,
-    local_control_excel_save_helper_is_negotiated,
+    IpcError, LocalControlChannel, LocalControlPayload, LocalControlRequest, LocalControlRequestId,
+    LocalControlResponse, NamedPipeTransport, Transport, WireMessage, client_handshake,
+    local_control_excel_save_helper_capability, local_control_excel_save_helper_is_negotiated,
 };
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 
@@ -23,8 +23,8 @@ use crate::cdp::{JsonValue, encode, object, parse, string, unsigned};
 use crate::excel_save_helper_client_payload::{ExcelSaveHelperScalar, ExcelSaveHelperSelector};
 use crate::excel_save_helper_client_receipt::{ExcelSaveHelperSaveReceipt, parse_save_receipt};
 use crate::excel_save_helper_client_validation::{
-    exact_fields, invalid_request, invalid_response, required_bool, required_string, required_u64,
-    required_value, verify_error,
+    convert_json_value, exact_fields, invalid_request, invalid_response, required_bool,
+    required_string, required_u64, required_value, verify_error,
 };
 use crate::excel_save_helper_supervisor::ProcessIdentity;
 
@@ -415,20 +415,15 @@ fn decode_local_control_request(
     envelope: &JsonValue,
     request_id: &str,
 ) -> PlatformResult<LocalControlRequest> {
-    let request_id_json = encode(&string(request_id));
-    let envelope_json = encode(envelope);
-    let wire_json = format!(
-        r#"{{"LocalControlRequest":{{"channel":"excel_save_helper_v1","request_id":{request_id_json},"payload":{envelope_json}}}}}"#
-    );
-    let message = WireMessage::from_json(wire_json.as_bytes())
-        .map_err(|error| map_ipc_error("build helper control request", &error))?;
-    let WireMessage::LocalControlRequest(request) = message else {
-        return Err(PlatformError::new(
-            ErrorCode::Fatal,
-            "constructed helper control message was not LocalControlRequest",
-        ));
-    };
-    Ok(request)
+    let payload = LocalControlPayload::new(convert_json_value(envelope)?)
+        .map_err(|error| map_ipc_error("build helper control payload", &error))?;
+    let local_request_id = LocalControlRequestId::parse(request_id)
+        .map_err(|error| map_ipc_error("build helper request id", &error))?;
+    Ok(LocalControlRequest::new(
+        LocalControlChannel::ExcelSaveHelperV1,
+        local_request_id,
+        payload,
+    ))
 }
 
 /// Validate one correlated helper response against its expected transition.
