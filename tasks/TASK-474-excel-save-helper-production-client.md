@@ -23,6 +23,7 @@
 - `crates/platform/windows/src/excel_save_helper_client_tests.rs`
 - `crates/platform/windows/src/excel_save_helper_client_validation.rs`
 - `crates/platform/windows/tests/excel_save_helper_client_binary.rs`
+- `crates/platform/windows/tests/support/excel_save_helper_recovery_test_runtime.rs`
 - `crates/platform/windows/tests/excel_save_helper_supervisor_binary.rs`
 - `crates/platform/windows/README.md`
 - `plans/stage-2-excel.md`
@@ -164,6 +165,7 @@ recovery provider、ToolBus、`tools.json` 与 assembly 仍关闭。
 - `crates/platform/windows/src/excel_save_helper_client_validation.rs`
 - `crates/platform/windows/src/excel_save_helper_client_tests.rs`
 - `crates/platform/windows/tests/excel_save_helper_client_binary.rs`
+- `crates/platform/windows/tests/support/excel_save_helper_recovery_test_runtime.rs`
 - `crates/platform/windows/tests/excel_save_helper_supervisor_binary.rs`
 - `crates/platform/windows/README.md`
 - `tasks/TASK-474-excel-save-helper-production-client.md`

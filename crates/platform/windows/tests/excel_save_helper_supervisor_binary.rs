@@ -30,20 +30,8 @@ mod cdp {
 
 #[path = "../src/excel_save_helper_recovery_identity.rs"]
 mod excel_save_helper_recovery_identity;
-mod excel_save_helper_recovery_runtime {
-    pub use crate::excel_save_helper_recovery_identity::{
-        ProcessIdentity, recovery_invalid as supervisor_invalid,
-        recovery_io_error as supervisor_path_io_error, same_image_path,
-    };
-
-    #[path = "../../src/excel_save_helper_supervisor_recovery.rs"]
-    mod implementation;
-
-    pub use implementation::{
-        CleanControlExpectation, CleanControlObservation, RecoveryAction, RecoveryProcessState,
-        cleanup_clean_control_journals, decide_recovery_action,
-    };
-}
+#[path = "support/excel_save_helper_recovery_test_runtime.rs"]
+mod excel_save_helper_recovery_runtime;
 #[path = "../src/excel_save_helper_supervisor.rs"]
 mod supervisor;
 
