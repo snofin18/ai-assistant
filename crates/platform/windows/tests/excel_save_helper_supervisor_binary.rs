@@ -28,13 +28,20 @@ mod cdp {
     pub use crate::json::*;
 }
 
+#[path = "../src/excel_save_helper_recovery_identity.rs"]
+mod excel_save_helper_recovery_identity;
+#[path = "support/excel_save_helper_recovery_test_runtime.rs"]
+mod excel_save_helper_recovery_runtime;
 #[path = "../src/excel_save_helper_supervisor.rs"]
 mod supervisor;
 
+use excel_save_helper_recovery_runtime::{
+    CleanControlExpectation, CleanControlObservation, ProcessIdentity as RecoveryProcessIdentity,
+    RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals, decide_recovery_action,
+};
 use supervisor::{
-    CleanControlExpectation, CleanControlObservation, HelperLaunchRequest, HelperLaunchRoots,
-    ProcessIdentity, RecoveryAction, RecoveryProcessState, cleanup_clean_control_journals,
-    decide_recovery_action, launch_helper, terminate_recovery_excel,
+    HelperLaunchRequest, HelperLaunchRoots, ProcessIdentity, launch_helper,
+    terminate_recovery_excel,
 };
 
 const HELPER_BINARY: &str = env!("CARGO_BIN_EXE_assistant-excel-save-helper");
@@ -531,6 +538,14 @@ fn assert_process_gone(process_id: u32) -> PlatformResult<()> {
     wait_for_controlled_processes_gone(&[process_id], Instant::now() + IDENTITY_TIMEOUT)
 }
 
+fn recovery_process_identity(identity: &ProcessIdentity) -> RecoveryProcessIdentity {
+    RecoveryProcessIdentity {
+        process_id: identity.process_id,
+        start_time_100ns: identity.start_time_100ns,
+        executable_path: identity.executable_path.clone(),
+    }
+}
+
 fn wait_for_controlled_processes_gone(
     process_ids: &[u32],
     deadline: Instant,
@@ -678,11 +693,12 @@ fn test_supervisor_crash_before_clean_shutdown_retains_early_journals() -> Platf
     assert_process_gone(process_id)?;
     assert_eq!(journal_file_names(&journal_root.path)?, journals_before);
 
+    let recovery_helper_identity = recovery_process_identity(&helper_identity);
     let expectation = CleanControlExpectation {
         start_request_id: "start",
         task_id: 7,
         session_id: 9,
-        helper_identity: &helper_identity,
+        helper_identity: &recovery_helper_identity,
         pipe_nonce: &pipe_name,
     };
     let Err(error) = cleanup_clean_control_journals(

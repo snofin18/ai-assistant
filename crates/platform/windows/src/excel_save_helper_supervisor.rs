@@ -1,10 +1,10 @@
-//! Test-only Host launch and recovery supervisor for the Excel save helper.
+//! Production-private Host launch supervisor for the Excel save helper.
 //!
 //! Responsibilities:
 //! - validate the fixed helper launch request and pass the token only by environment;
 //! - capture the helper PID, creation FILETIME, and executable path after spawn;
 //! - terminate and reap a child when identity capture or explicit waiting fails;
-//! - parse bounded ADR-0113 recovery journals and decide only identity-safe actions.
+//! - keep legacy recovery journal/debug helpers test-only.
 //!
 //! Boundaries:
 //! - no Excel, COM, workbook, save, rollback, `ToolBus`, or production registration;
@@ -17,15 +17,25 @@
 //! 3. identity mismatch, access failure, expired deadline, or malformed journal is incident-only.
 
 use std::ffi::OsString;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+#[cfg(test)]
+use std::process::Output;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use crate::excel_save_helper_recovery_runtime::{
+    RecoveryAction, RecoveryProcessState, decide_recovery_action,
+};
 use assistant_ipc::validate_authentication_token;
 use assistant_platform_api::{ErrorCode, PlatformError, PlatformResult};
 #[cfg(windows)]
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+#[cfg(windows)]
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 #[cfg(windows)]
 use windows::core::PCWSTR;
 
@@ -37,15 +47,15 @@ const MAX_EXECUTABLE_PATH_BYTES: usize = 32_768;
 const MAX_SHADOW_ROOT_BYTES: usize = 1_024;
 const DRIVE_REMOTE: u32 = 4;
 const IDENTITY_POLL_INTERVAL: Duration = Duration::from_millis(20);
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 const RECOVERY_TERMINATION_PID_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PID";
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 const RECOVERY_TERMINATION_START_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_START";
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 const RECOVERY_TERMINATION_PATH_ENVIRONMENT: &str = "ASSISTANT_RECOVERY_EXCEL_PATH";
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 const RECOVERY_TERMINATION_MAX_DIAGNOSTIC_BYTES: usize = 8_192;
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 const RECOVERY_TERMINATION_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 try {
@@ -89,13 +99,16 @@ catch {
 /// effects and the value is immutable in normal use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessIdentity {
+    /// Non-zero operating-system process identifier.
     pub process_id: u32,
+    /// Process creation FILETIME in 100 ns units.
     pub start_time_100ns: u64,
+    /// Absolute executable image path captured from the live process handle.
     pub executable_path: String,
 }
 
 impl ProcessIdentity {
-    fn validate(&self, context: &str) -> PlatformResult<()> {
+    pub(crate) fn validate(&self, context: &str) -> PlatformResult<()> {
         if self.process_id == 0
             || self.start_time_100ns == 0
             || !is_valid_absolute_path(&self.executable_path, MAX_EXECUTABLE_PATH_BYTES)
@@ -216,6 +229,8 @@ impl HelperLaunchRequest {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW.0);
         Ok(command)
     }
 }
@@ -312,6 +327,7 @@ impl Drop for SupervisedHelper {
 /// # Errors
 /// Returns `ToolInvalidArgs` for any non-termination recovery decision and
 /// `Fatal` for access, identity, termination, or bounded-wait failures.
+#[cfg(test)]
 pub fn terminate_recovery_excel(
     expected: &ProcessIdentity,
     helper_state: RecoveryProcessState,
@@ -336,7 +352,7 @@ pub fn terminate_recovery_excel(
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn terminate_identity_matched_windows_process(expected: &ProcessIdentity) -> PlatformResult<()> {
     let output = Command::new("powershell.exe")
         .args([
@@ -369,7 +385,7 @@ fn terminate_identity_matched_windows_process(expected: &ProcessIdentity) -> Pla
     map_recovery_termination_output(expected, &output)
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn map_recovery_termination_output(
     expected: &ProcessIdentity,
     output: &Output,
@@ -807,21 +823,6 @@ pub fn supervisor_io_error(
         format!("{context} failed for process {process_id}: {error}"),
     )
 }
-
-fn supervisor_path_io_error(context: &str, path: &Path, error: &std::io::Error) -> PlatformError {
-    PlatformError::new(
-        ErrorCode::Fatal,
-        format!("{context} failed for {}: {error}", path.display()),
-    )
-}
-
-#[path = "excel_save_helper_supervisor_recovery.rs"]
-mod recovery;
-
-pub use recovery::{
-    CleanControlExpectation, CleanControlObservation, RecoveryAction, RecoveryProcessState,
-    cleanup_clean_control_journals, decide_recovery_action,
-};
 
 #[cfg(test)]
 #[path = "excel_save_helper_supervisor_tests.rs"]

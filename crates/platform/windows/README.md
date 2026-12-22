@@ -292,6 +292,20 @@
   disposition 到 `Terminal`。rollback 发布 `Closing(rolled_back)`；finalize/rollback 失败
   返回 typed error 并保留原 phase、saved receipt、journal 与 cleanup incident，不关闭
   Excel、不改 workbook、不调用 Save，也不开放 production surface。
+- **Excel save-helper Host client is now production-private**（TASK-474 / ADR-0121 D5）：
+  `assistant-platform-windows` library-private `excel_save_helper_supervisor` 与
+  doc-hidden `excel_save_helper_client` 提供显式配置的 `ExcelSaveHelperClient`。配置校验
+  canonical 本地 PE image、已存在且非 reparse/仓库外的 journal/shadow roots、roots
+  disjoint 与 100..=30000 ms timeout；launch 仅使用固定 12 参数 CLI，CSPRNG pipe
+  nonce 与 64-byte token 只经 child environment 传递，stdio 全 null 并设置
+  `CREATE_NO_WINDOW`。client 捕获真实 helper PID/FILETIME/executable path，在进程内
+  强制最多一个 active writable helper 与一个 in-flight request，每次请求生成唯一 id
+  和绝对 deadline，校验 IPC correlation、phase/operation、closed response shape、
+  helper identity、open Excel identity 与 receipt/range/digest 同源绑定。spawn 后任意
+  失败与 Drop 均终止整棵 helper tree 并 reap；进程内真实 helper 集成测试只覆盖
+  `start_session -> heartbeat -> shutdown(control_closed)`、第二路 spawn 前拒绝和
+  Drop 回收，不启动真实 Excel/COM，也不开放 ToolBus、`tools.json`、rollback recipe
+  或 production assembly。
 - **Excel save-helper real acceptance harness is default-ignored**（TASK-468 /
   ADR-0113 / ADR-0118 / ADR-0120）：`tests/excel_save_helper_real_acceptance.rs`
   启动真实 `assistant-excel-save-helper`，通过认证 local-control IPC 发送
