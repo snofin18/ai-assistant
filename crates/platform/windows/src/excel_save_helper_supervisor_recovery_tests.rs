@@ -59,6 +59,8 @@ fn recovery_journal() -> RecoveryJournal {
         created_at_utc: 100,
         deadline_utc: 200,
         result_summary: "accepted".to_owned(),
+        save_receipt: None,
+        shadow_disposition: None,
     }
 }
 
@@ -77,6 +79,8 @@ fn clean_control_journal(phase: RecoveryPhase) -> RecoveryJournal {
         created_at_utc: 100,
         deadline_utc: 200,
         result_summary: "accepted".to_owned(),
+        save_receipt: None,
+        shadow_disposition: None,
     }
 }
 
@@ -151,7 +155,7 @@ fn test_recovery_journal_rejects_identity_and_schema_drift() {
         RecoveryProcessState::Matching
     );
 
-    let wrong_schema = encoded.replace("\"schema_version\":1", "\"schema_version\":2");
+    let wrong_schema = encoded.replace("\"schema_version\":2", "\"schema_version\":1");
     assert!(parse_recovery_journal(wrong_schema.as_bytes(), 100).is_err());
 
     let bad_workbook = encoded.replace(r"C:\\work\\book.xlsx", r"C:\\work\\book.txt");
@@ -171,7 +175,7 @@ fn test_recovery_journal_rejects_identity_and_schema_drift() {
 
 #[test]
 fn test_recovery_decision_matrix_fails_closed() {
-    use RecoveryAction::{Incident, RemoveJournal, TerminateExcel, WaitForHelper};
+    use RecoveryAction::{CheckJournalProof, Incident, TerminateExcel, WaitForHelper};
     use RecoveryProcessState::{AccessDenied, IdentityMismatch, Matching, Missing};
 
     assert_eq!(
@@ -189,7 +193,7 @@ fn test_recovery_decision_matrix_fails_closed() {
     );
     assert_eq!(
         decide_recovery_action(Missing, Some(Missing)),
-        RemoveJournal
+        CheckJournalProof
     );
     assert_eq!(decide_recovery_action(Missing, None), Incident);
     assert_eq!(
@@ -222,21 +226,54 @@ fn test_recovery_journal_phase_specific_excel_identity() -> PlatformResult<()> {
     for phase in [RecoveryPhase::Starting, RecoveryPhase::Open] {
         journal.phase = phase;
         journal.excel_identity = None;
+        journal.save_receipt = None;
+        journal.shadow_disposition = None;
         let encoded = encode_recovery_journal_for_tests(&journal);
         assert_eq!(parse_recovery_journal(encoded.as_bytes(), 100)?, journal);
     }
-    for phase in [
-        RecoveryPhase::Writing,
-        RecoveryPhase::Saved,
-        RecoveryPhase::Closing,
-        RecoveryPhase::Terminal,
-    ] {
+    for phase in [RecoveryPhase::Writing, RecoveryPhase::Saved] {
         journal.phase = phase;
         journal.excel_identity = None;
+        journal.save_receipt = (phase == RecoveryPhase::Saved).then(recovery_test_receipt);
+        journal.shadow_disposition = None;
+        let encoded = encode_recovery_journal_for_tests(&journal);
+        assert!(parse_recovery_journal(encoded.as_bytes(), 100).is_err());
+    }
+    for phase in [RecoveryPhase::Closing, RecoveryPhase::Terminal] {
+        journal.phase = phase;
+        journal.excel_identity = None;
+        journal.save_receipt = None;
+        journal.shadow_disposition = Some(RecoveryShadowDisposition::None);
         let encoded = encode_recovery_journal_for_tests(&journal);
         assert!(parse_recovery_journal(encoded.as_bytes(), 100).is_err());
     }
     Ok(())
+}
+
+fn recovery_test_receipt() -> RecoverySaveReceipt {
+    let digest = |byte: char| format!("sha256:{}", byte.to_string().repeat(64));
+    RecoverySaveReceipt {
+        receipt_id: "open".to_owned(),
+        workbook_path: r"C:\work\book.xlsx".to_owned(),
+        resolved_range: RecoveryResolvedRange::A1 {
+            worksheet: RecoveryWorksheet::Name("Sheet1".to_owned()),
+            a1_address: "$A$1".to_owned(),
+            rows: 1,
+            columns: 1,
+            cell_count: 1,
+        },
+        scalar_kind: "text".to_owned(),
+        scalar_readback_verified: true,
+        workbook_fingerprint_before: digest('b'),
+        workbook_fingerprint_after: digest('c'),
+        pre_file_sha256: digest('a'),
+        post_file_sha256: digest('d'),
+        shadow_id: "a".repeat(64),
+        shadow_file_sha256: digest('a'),
+        value2_sha256: digest('e'),
+        formula_sha256: digest('f'),
+        saved_at_utc: 1_796_890_000,
+    }
 }
 
 #[test]

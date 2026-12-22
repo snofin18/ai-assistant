@@ -65,14 +65,19 @@
     `OpenProcess` 的进程不存在与 access denied 显式分流，`UserInteraction` 保持，
     结构/reap/身份失败映射 `Fatal`。该层仍不接 production task runtime、ToolBus 或
     Host 崩溃后的外进程恢复。
-14. **Excel save-helper recovery provider is platform-private**（`src/excel_save_helper_recovery_provider.rs`，
-    TASK-442 / ADR-0117）：`WindowsRecoveryProvider` 实现 applications-neutral
-    `RecoveryProvider`，校验显式 canonical journal root、最多 8 个 family、phase/identity
-    一致性、TaskEnd scope 与 bounded timeout。provider 在每次 destructive action 前重新读取
-    journal 并观察 PID + creation FILETIME + executable path；helper 仍存活时只等待，
-    `excel_identity=null` 永不触发 Excel kill，只有 helper 已退出且 Excel identity 完整匹配后
-    才执行一次有界进程树终止。失败保留 journal 并返回既有 `ErrorCode`；Host startup/task-end/
-    shutdown 调用时机、assembly injection 与真实 Host crash acceptance 仍归 TASK-443/444。
+14. **Excel save-helper recovery provider v2 is platform-private**（`src/excel_save_helper_recovery_provider*.rs`，
+    TASK-442 / TASK-475 / ADR-0117 / ADR-0121 D8）：`WindowsRecoveryProvider::new(journal_root,
+    shadow_root)` 显式要求并复核 canonical、本地、非 reparse、仓库外且 disjoint 的目录；
+    每次 sweep 复核配置，`RecoveryRequest::journal_root` 必须与配置一致。恢复 parser 只接受
+    schema v2 的 phase-specific exact shape，校验 saved ADR-0120 receipt（A1/named-range、
+    scalar、fingerprint/file/shadow digest）、closing/terminal `shadow_disposition` 与 family
+    identity/path/phase/disposition 一致性。D8 矩阵保留无 clean-control 证明的 early journal
+    以及全部 `writing/saved` journal+shadow；`closing/terminal` 仅在 helper/Excel 已收敛且
+    `none` 对应空 shadow root，或 `rolled_back/committed` 对应 receipt pre/post 文件 digest
+    且该 receipt shadow 已不存在时删除 journal。provider 永不删除 shadow；每次 destructive
+    action 前重读 journal，只在 helper 已退出且完整 Excel identity 匹配时终止进程树，
+    任何证明/身份/终止/清理失败都保留证据并停止后续 destructive action。Host assembly 注入、
+    当前 wired runtime 真实验收与 production surface 仍由后续卡关闭。
 
 ## 边界（不做什么）
 
@@ -360,10 +365,11 @@
   complete for `writing/saved/closing/terminal`. Recovery never kills Excel from a
   null identity: it waits while the helper matches and otherwise returns incident.
   This remains a private contract and does not open production control or Tool surface.
-- **Excel save-helper Windows recovery provider 尚未接入 Host**（TASK-442）：
-  `WindowsRecoveryProvider` 只提供 platform-private sweep；Host 的 startup/task-end/shutdown
-  调用顺序、recovery gate、journal root 配置和 assembly 注入仍由 TASK-443 完成，真实
-  Host kill/restart、helper crash、`EXCEL.EXE=0` 验收仍由 TASK-444 人工在场完成。
+- **Excel save-helper Windows recovery provider v2 尚未接入 production Host assembly**
+  （TASK-442 / TASK-475）：`WindowsRecoveryProvider::new(journal_root, shadow_root)` 已实现
+  v2 family/receipt/proof 校验与 D8 journal 清理；production composition root 仍须显式
+  注入 roots/provider 并对接当前 runtime 的 startup/task-end/shutdown，真实 Host
+  kill/restart、helper crash、`EXCEL.EXE=0` 验收仍由后续人类在场卡完成。
 - **UIPI（完整性级别）**：目标进程完整性级别高于本进程时，`ElementFromHandle` 等调用返回
   `E_ACCESSDENIED` → `PlatformPermission`。**不**自动提权、**不**绕过。
 - **无缓存**：每次属性读都是一次跨进程 COM 调用（**未使用** `IUIAutomationCacheRequest`）。

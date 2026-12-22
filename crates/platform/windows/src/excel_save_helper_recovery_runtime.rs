@@ -14,11 +14,14 @@ mod implementation;
 
 #[cfg(test)]
 pub use implementation::{
-    CleanControlExpectation, CleanControlObservation, RecoveryHelperIdentity, RecoveryJournal,
+    CleanControlExpectation, CleanControlObservation, RecoveryHelperIdentity,
     cleanup_clean_control_journals, encode_recovery_journal_for_tests,
 };
 pub use implementation::{
-    RecoveryAction, RecoveryJournalFile, RecoveryPhase, RecoveryProcessState,
-    classify_process_identity, decide_recovery_action, load_recovery_journal_files_for_recovery,
+    RecoveryAction, RecoveryJournal, RecoveryJournalFile, RecoveryPhase, RecoveryProcessState,
+    RecoverySaveReceipt, RecoveryShadowDisposition, classify_process_identity,
+    decide_recovery_action, load_recovery_journal_files_for_recovery,
     parse_recovery_journal_for_recovery,
 };
+#[cfg(test)]
+pub use implementation::{RecoveryResolvedRange, RecoveryWorksheet};
