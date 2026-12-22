@@ -29,7 +29,8 @@ struct TestWorkspace {
 impl TestWorkspace {
     fn new() -> PlatformResult<Self> {
         let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
+        let temp_root = fs::canonicalize(std::env::temp_dir()).map_err(test_io_error)?;
+        let root = temp_root.join(format!(
             "assistant-task474-client-{}-{sequence}",
             std::process::id()
         ));
