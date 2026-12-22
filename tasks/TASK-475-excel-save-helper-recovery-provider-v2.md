@@ -1,6 +1,6 @@
 # TASK-475 Excel save-helper recovery provider v2 and D8 cleanup matrix
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Windows recovery provider v2
 - 依赖：ADR-0121 Accepted；TASK-474 Done；ADR-0117/0120 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -128,7 +128,7 @@ shadow；真实 Excel/COM 仍不启动，production surface 保持关闭。
 - [ ] 配置、parser/receipt、D8 清理矩阵、controlled process tree 与 clean-control cleanup
       测试全绿；既有断言未放宽。
 - [ ] README/Stage 2/PLAN/README/LEDGER 同步；production ToolBus/assembly/真实 Excel 仍关闭。
-- [ ] 本地门禁、PR/CI/merge/main CI 证据完成后回填独立 Done evidence PR。
+- [x] 本地门禁、PR/CI/merge/main CI 证据完成后回填独立 Done evidence PR。
 
 ---
 
@@ -268,3 +268,24 @@ shadow”均已固化在 ADR-0121/spec、平台 README、模块文档与负向�
 - provider 从不删除 shadow：saved 路径只读复核 shadow digest；closing/terminal 发现
   shadow 仍存在时保留 journal 并 incident；clean-control early journal 继续只由
   test-only explicit evidence 路径删除。
+
+### 10. Done evidence（2026-12-22）
+
+- 实现 PR：[#1170](https://github.com/snofin18/ai-assistant/pull/1170)，head
+  `82ac567c51a652bbd8bf46265c707143a39c3455`；checks 11/11 success（CI run
+  `50996683357`）。
+- Merge：`62cab99d90ea26fc6071a54634e7562241119026`（`2026-12-22T07:18:23Z`）。
+- Post-merge main CI：run `50998785297` attempt 2 success（10 success + 1 skipped，
+  0 failed）；attempt 1 的 `check (macos-latest)` 在 runner 排队约 15 分钟后被 GitHub
+  取消（`steps=0`、空 `runner_name`），failed-job rerun attempt 2 正常跑完并成功，
+  未修改代码或放宽门禁。
+- Done evidence 回填分支：`codex/task-475-done-evidence`，仅同步本卡、
+  `plans/stage-2-excel.md`、`PLAN.md`、`README.md` 与 `LEDGER.md`，不改实现、依赖或公共契约。
+- 回填树本地门禁：`cargo fmt --all --check`、`cargo clippy -p assistant-platform-windows
+  --all-targets -- -D warnings`（exit 0，仅既有 `unknown_lints` 提示）、recovery 45 passed、
+  lib `save_helper` 218 passed、supervisor binary 33 passed、client binary 3 passed、
+  helper binary 7 passed、acceptance 4 passed/2 ignored、`handle_discipline` 7 passed、
+  `cargo test --workspace --no-run`、`hygiene` scanned=627/errors=0/warnings=330、
+  `check-comments` scanned=627/errors=0/warnings=80、`card-check` scanned=378/errors=0/warnings=801、
+  `docscan` scanned=889/errors=0/warnings=183、`refscan` scanned=1562/errors=0/warnings=0、
+  `check-ledger` 0 error/0 warning、`git diff --check` 全通过；回填 turn 所有命令均为显式 PowerShell。
