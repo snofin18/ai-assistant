@@ -148,9 +148,10 @@ TASK-029 的 binary-layer Host 装配库。
   `.Value2/.Formula` 双读、保存和恢复仍未实现，production Excel surface 继续为空。
 - TASK-406 只证明私有 write-port 状态机与 fake 双读契约；真实 COM write/save、文件
   shadow copy、写后实际语义校准与 production Excel surface 仍未实现。
-- TASK-476 Review 已落地 production-private `excel_t22` writable registry、两个
+- TASK-476 Done 已落地 production-private `excel_t22` writable registry、两个
   handler、Runtime L1 anchor 元数据绑定与两阶段 task-end；测试只用显式注入的 fake
-  helper port。Windows concrete client adapter、binary composition-root 注入、T2.1
+  helper port。PR #1181 / merge `989f5b0` / main CI `51272070905` success；
+  Windows concrete client adapter、binary composition-root 注入、T2.1
   production elevation、ToolBus、`tools.json`、rollback recipe、assembly 与真实
   Excel/COM 仍保持关闭。
 
