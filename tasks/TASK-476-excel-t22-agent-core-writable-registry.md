@@ -1,6 +1,6 @@
 # TASK-476 Excel T2.2 agent-core writable registry and handlers
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / agent-core private writable workflow
 - 依赖：ADR-0121 Accepted；TASK-472 / TASK-473 / TASK-474 / TASK-475 Done
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -134,9 +134,9 @@ task-end 负向路径返回既有 typed `ErrorCode`，production surface 与
       non-clean 保留且 gate 保持 Blocked。
 - [x] 两阶段 task-end 完整覆盖 committed/rollback/cancel/save_attempted/
       non-clean recovery 与 fail-closed Drop ticket。
-- [ ] 定向测试、crate 测试、fmt/clippy/arch/治理门禁与 `git diff --check` 全绿；
-      独立 review No P0-P2。
-- [ ] 阶段文档与 LEDGER 同步；独立 Done evidence PR 回填后翻 Done。
+- [x] 定向测试、crate 测试、fmt/clippy/arch/治理门禁与 `git diff --check` 全绿；
+      独立 review 首轮 3 P1 + 3 P2 修复后复审 No findings（P0-P3）。
+- [x] 阶段文档与 LEDGER 同步；独立 Done evidence PR 回填后翻 Done。
 
 ---
 
@@ -201,7 +201,8 @@ task-end 负向路径返回既有 typed `ErrorCode`，production surface 与
 - `write_and_save`：完成 exact selector/scalar/256 KiB/4096-cell 校验、唯一 L1 anchor/digest 对齐、receipt 投影校验、pre-digest mismatch rollback。
 - bounded anchor store：完成；clean recovery 后才释放，non-clean/recovery 失败保留 anchor 并 Blocked。
 - 两阶段 task-end：完成 committed/rollback/cancel/save_attempted/non-clean/cleanup failure/drop ticket 路径。
-- 本地门禁：完成；独立 review 与 Done evidence PR 尚待后续步骤。
+- 本地门禁：完成；独立 review 首轮 3 P1 + 3 P2 全部修复，复审 No findings
+  （P0-P3）；Done evidence 见 §10。
 
 ### 5. 偏差
 
@@ -225,7 +226,7 @@ Windows 进程/COM；concrete `ExcelSaveHelperClient` adapter 留在后续 compo
 
 - Windows concrete `ExcelSaveHelperClient` → `ExcelT22HelperPort` adapter 尚未接线。
 - binary composition root 显式构造/注入、当前 wired runtime 真实验收、T2.1 production elevation 与 T2.2 `tools.json`/ToolBus/assembly 仍未开放。
-- 独立 review 尚待完成；Done evidence PR 需回填 PR/CI/merge/main CI 后才可把本卡翻为 Done。
+- 独立 review 已完成；Done evidence 记录见 §10。
 
 ### 8. 新增长期记忆
 
@@ -236,3 +237,28 @@ Windows 进程/COM；concrete `ExcelSaveHelperClient` adapter 留在后续 compo
 1. 私有 identity、shadow id/path 与内部 receipt 是否可能通过任何输出/错误路径泄露。
 2. `write_and_save` 的单 anchor 绑定、receipt pre/post digest、shadow equality、rollback 路径是否全部 fail-closed。
 3. 两阶段 task-end 的 gate 关闭、token 失效、helper disposition 与 recovery clean 释放顺序，以及 drop ticket/non-clean 保留语义。
+
+### 10. Done evidence（2026-12-23）
+
+- 实现 PR：[#1181](https://github.com/snofin18/ai-assistant/pull/1181)，head
+  `c7a466e365bb7ad7eab5ee633c4a96110ca83ce3`；push run `51268032190` 与
+  pull_request run `51268036882` 共 22 个上下文完成（21 success + 1 skipped，
+  0 failed）。
+- 独立 review：首轮发现 3 个 P1 + 3 个 P2，全部修复并新增回归测试；复审结论
+  No findings（P0-P3）。
+- Merge：`989f5b0f4d59e8a88596ca84b0419afdcec12cc1`（`2026-12-23T07:04:07Z`）。
+- Post-merge main CI：run `51272070905` attempt 1 success（10 success + 1 skipped，
+  0 failed）。
+- Done evidence 回填分支：`codex/task-476-done-evidence`，仅同步本卡、
+  `apps/agent-core/README.md`、`plans/stage-2-excel.md`、`PLAN.md`、`README.md`
+  与 `LEDGER.md`，不改实现、依赖、契约或 production surface。
+- 回填树本地门禁：`cargo fmt --all --check`、`cargo test -p assistant-agent-core
+  --lib excel_t22`（22 passed）、`cargo test -p assistant-agent-core --lib`
+  （243 passed / 1 ignored）、`cargo test -p assistant-agent-core --no-run`、
+  `cargo clippy -p assistant-agent-core --all-targets -- -D warnings`（exit 0，仅
+  既有 `unknown_lints` 提示）、`cargo test -p assistant-core arch::`（10 passed）、
+  `hygiene`（0 errors / 341 warnings）、`check-comments`（0 errors / 80 warnings）、
+  `card-check`（379 scanned / 0 errors / 810 warnings）、`docscan`（895 scanned /
+  0 errors / 183 warnings）、`refscan`（1579 scanned / 0 errors / 0 warnings）、
+  `check-ledger`（0 errors / 0 warnings）与 `git diff --check` 全通过；回填 turn
+  所有命令均为显式 PowerShell。
