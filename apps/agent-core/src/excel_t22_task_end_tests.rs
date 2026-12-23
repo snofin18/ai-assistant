@@ -209,3 +209,81 @@ fn test_task_end_dropped_ticket_keeps_gate_and_anchor_fail_closed() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn test_task_end_rollback_blocks_on_user_drift_and_reaps_helper() -> TestResult {
+    let clock = test_clock();
+    let (handlers, control) = make_handler_with_control(clock);
+    let workbook = TestWorkbook::new()?;
+    let context = call_context()?;
+    let _prepared = prepare_saved_session(&handlers, &context, &workbook)?;
+    let user_bytes = b"task476-user-external-change";
+    fs::write(&workbook.path, user_bytes)?;
+    let ticket = handlers.begin_task_end(&context, ExcelT22TaskDisposition::Rollback)?;
+    assert_eq!(
+        ticket.cleanup_error().map(ExcelT22Error::code),
+        Some(ErrorCode::VerifyFailed)
+    );
+    let calls = control.calls()?;
+    assert!(!calls.contains(&"rollback".to_owned()));
+    assert!(calls.contains(&"terminate".to_owned()));
+    assert_eq!(control.phase()?, None);
+    assert_eq!(fs::read(&workbook.path)?, user_bytes);
+    let finish = handlers.finish_task_end(ticket, Ok(()));
+    assert_eq!(
+        finish.err().map(|error| error.code()),
+        Some(ErrorCode::VerifyFailed)
+    );
+    assert!(!handlers.gate_is_running()?);
+    assert_eq!(handlers.anchor_count()?, 1);
+    Ok(())
+}
+
+#[test]
+fn test_task_end_finalize_post_digest_failure_still_reaps_helper() -> TestResult {
+    let clock = test_clock();
+    let (handlers, control) = make_handler_with_control(clock);
+    let workbook = TestWorkbook::new()?;
+    let context = call_context()?;
+    let _prepared = prepare_saved_session(&handlers, &context, &workbook)?;
+    control.state()?.flags.insert(FakeFlag::DriftAfterFinalize);
+    let ticket = handlers.begin_task_end(&context, ExcelT22TaskDisposition::Committed)?;
+    assert_eq!(
+        ticket.cleanup_error().map(ExcelT22Error::code),
+        Some(ErrorCode::VerifyFailed)
+    );
+    let calls = control.calls()?;
+    assert!(calls.contains(&"finalize_saved".to_owned()));
+    assert!(calls.contains(&"shutdown".to_owned()));
+    assert_eq!(control.phase()?, None);
+    let finish = handlers.finish_task_end(ticket, Ok(()));
+    assert_eq!(
+        finish.err().map(|error| error.code()),
+        Some(ErrorCode::VerifyFailed)
+    );
+    assert!(!handlers.gate_is_running()?);
+    assert_eq!(handlers.anchor_count()?, 1);
+    Ok(())
+}
+
+#[test]
+fn test_task_end_duplicate_token_is_rejected_without_spawning_second_helper() -> TestResult {
+    let clock = test_clock();
+    let (helper, control) = FakeHelper::new();
+    let handlers = ExcelT22WritableHandlers::new(helper, clock, Arc::new(FixedTokens));
+    let workbook = TestWorkbook::new()?;
+    let context = call_context()?;
+    let _token = open_session(&handlers, &context, &workbook)?;
+    let ticket = handlers.begin_task_end(&context, ExcelT22TaskDisposition::CancelUnsaved)?;
+    assert!(ticket.cleanup_error().is_none());
+    handlers.finish_task_end(ticket, Ok(()))?;
+    let calls_before = control.calls()?;
+    let second = handlers.open_writable(&context, &open_arguments(&workbook.path_text()?)?);
+    assert_eq!(
+        second.err().map(|error| error.code()),
+        Some(ErrorCode::Fatal)
+    );
+    assert_eq!(control.calls()?, calls_before);
+    assert!(handlers.gate_is_running()?);
+    Ok(())
+}

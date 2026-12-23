@@ -188,12 +188,17 @@ where
         let validated = validate_workbook_file(&workbook_path_text)?;
         let operation_guard = lock_mutex(&self.operation_gate, "Excel writable operation gate")?;
         self.ensure_running(TOOL_WORKBOOK_OPEN_WRITABLE)?;
-        lock_mutex(&self.sessions, "Excel writable session registry")?.ensure_can_open()?;
+        let token = {
+            let mut sessions = lock_mutex(&self.sessions, "Excel writable session registry")?;
+            sessions.ensure_can_open()?;
+            sessions.claim_fresh_token()?
+        };
         let (open_result, post_fingerprint) = self.open_helper_and_recheck(call, &validated)?;
         let registration_result = {
             let mut sessions = lock_mutex(&self.sessions, "Excel writable session registry")?;
             sessions.register_open(
                 call,
+                token,
                 validated.canonical_path.clone(),
                 validated.file_digest.clone(),
                 &open_result,

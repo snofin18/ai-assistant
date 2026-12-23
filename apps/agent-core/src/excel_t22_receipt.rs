@@ -35,20 +35,20 @@ const RECEIPT_FIELDS: [&str; 14] = [
 /// Validated helper save receipt retained only in Host-private state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExcelT22SaveReceipt {
-    pub receipt_id: String,
-    pub workbook_path: String,
-    pub resolved_range: Value,
-    pub scalar_kind: String,
-    pub scalar_readback_verified: bool,
-    pub workbook_fingerprint_before: String,
-    pub workbook_fingerprint_after: String,
-    pub pre_file_sha256: String,
-    pub post_file_sha256: String,
-    pub shadow_id: String,
-    pub shadow_file_sha256: String,
-    pub value2_sha256: String,
-    pub formula_sha256: String,
-    pub saved_at_utc: u64,
+    pub(crate) receipt_id: String,
+    pub(crate) workbook_path: String,
+    pub(crate) resolved_range: Value,
+    pub(crate) scalar_kind: String,
+    pub(crate) scalar_readback_verified: bool,
+    pub(crate) workbook_fingerprint_before: String,
+    pub(crate) workbook_fingerprint_after: String,
+    pub(crate) pre_file_sha256: String,
+    pub(crate) post_file_sha256: String,
+    pub(crate) shadow_id: String,
+    pub(crate) shadow_file_sha256: String,
+    pub(crate) value2_sha256: String,
+    pub(crate) formula_sha256: String,
+    pub(crate) saved_at_utc: u64,
 }
 
 pub struct ValidatedReceiptBinding {

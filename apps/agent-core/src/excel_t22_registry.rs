@@ -3,6 +3,7 @@
 //! Boundaries: no helper IPC, filesystem I/O, Excel/COM, or model-visible Tool registration.
 //! The registry holds opaque session tokens and private identities only in memory.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +20,7 @@ use super::model::{
 use super::receipt::ExcelT22SaveReceipt;
 
 static NEXT_REGISTRY_ID: AtomicU64 = AtomicU64::new(1);
+const MAX_ISSUED_TOKENS: usize = 4096;
 
 /// Explicit CSPRNG token source injected into the writable registry.
 pub trait ExcelT22TokenSource: Send + Sync {
@@ -97,6 +99,7 @@ pub struct SessionRegistry {
     closing: Option<ClosingRecord>,
     retained_incident: Option<SessionRecord>,
     next_ticket_id: u64,
+    seen_tokens: BTreeSet<String>,
 }
 
 impl SessionRegistry {
@@ -110,6 +113,7 @@ impl SessionRegistry {
             closing: None,
             retained_incident: None,
             next_ticket_id: 0,
+            seen_tokens: BTreeSet::new(),
         }
     }
 
@@ -140,9 +144,27 @@ impl SessionRegistry {
         Ok(())
     }
 
+    pub fn claim_fresh_token(&mut self) -> Result<String, ExcelT22Error> {
+        let token = self.token_source.next_token()?;
+        validate_session_token(&token)?;
+        if self.seen_tokens.contains(&token) {
+            return Err(fatal(
+                "Excel writable token source reused a previously issued token",
+            ));
+        }
+        if self.seen_tokens.len() >= MAX_ISSUED_TOKENS {
+            return Err(fatal(
+                "Excel writable issued-token history reached its capacity; restart the Host",
+            ));
+        }
+        self.seen_tokens.insert(token.clone());
+        Ok(token)
+    }
+
     pub fn register_open(
         &mut self,
         call: &ExcelT22CallContext,
+        token: String,
         workbook_path: PathBuf,
         pre_file_digest: ContentDigest,
         opened: &ExcelT22OpenResult,
@@ -168,17 +190,7 @@ impl SessionRegistry {
                 "Excel writable session expiry must be in the future",
             ));
         }
-        let token = self.token_source.next_token()?;
         validate_session_token(&token)?;
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|record| record.token == token)
-        {
-            return Err(fatal(
-                "Excel writable token source produced a duplicate active token",
-            ));
-        }
         self.active = Some(SessionRecord {
             token: token.clone(),
             tool_bus_session_id: call.tool_bus_session_id().to_owned(),

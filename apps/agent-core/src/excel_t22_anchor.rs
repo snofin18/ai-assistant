@@ -68,6 +68,11 @@ impl ExcelT22AnchorCapture {
         let shadow_copy = anchor
             .shadow_copy()
             .ok_or_else(|| verify_failed("Excel L1 anchor must contain a shadow-copy proof"))?;
+        if anchor.post_fingerprint().is_some() {
+            return Err(verify_failed(
+                "Excel L1 anchor must be unconsumed and must not already contain a post fingerprint",
+            ));
+        }
         if shadow_copy.expected_digest != pre_file_digest {
             return Err(verify_failed(
                 "Excel L1 anchor shadow digest differs from the captured pre-file digest",
@@ -177,7 +182,10 @@ impl AnchorStore {
         let (handle, record) = matching
             .first()
             .ok_or_else(|| verify_failed("Excel L1 anchor lookup disappeared"))?;
-        if record.prepared || record.post_file_digest.is_some() {
+        if record.prepared
+            || record.post_file_digest.is_some()
+            || record.anchor.post_fingerprint().is_some()
+        {
             return Err(verify_failed(
                 "Excel L1 anchor was already consumed by an earlier write attempt",
             ));

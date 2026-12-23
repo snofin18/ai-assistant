@@ -181,12 +181,12 @@ task-end 负向路径返回既有 typed `ErrorCode`，production surface 与
 ### 3. 验收输出摘要
 
 - `cargo fmt --all --check` → exit 0。
-- `cargo test -p assistant-agent-core --lib excel_t22` → 17 passed，0 failed。
-- `cargo test -p assistant-agent-core --lib` → 238 passed，0 failed，1 ignored。
+- `cargo test -p assistant-agent-core --lib excel_t22` → 22 passed，0 failed。
+- `cargo test -p assistant-agent-core --lib` → 243 passed，0 failed，1 ignored。
 - `cargo test -p assistant-agent-core --no-run` → 全部 unit/integration/bin 测试产物编译成功。
 - `cargo clippy -p assistant-agent-core --all-targets -- -D warnings` → exit 0（仅仓库既有 `unknown_lints` 诊断）。
 - `cargo test -p assistant-core arch::` → 10 passed，0 failed。
-- `hygiene` → 0 errors，340 warnings，PASSED（本卡新增 10 条长度/复杂度 warning，无 error）。
+- `hygiene` → 0 errors，341 warnings，PASSED（本卡新增 11 条长度/复杂度 warning，无 error）。
 - `check-comments` → 0 errors，80 warnings，PASSED。
 - `card-check` → scanned=379，0 errors，810 warnings，PASSED。
 - `docscan` → scanned=895，0 errors，183 warnings，PASSED。
@@ -208,6 +208,12 @@ task-end 负向路径返回既有 typed `ErrorCode`，production surface 与
 无。新增 doc-hidden `assistant-agent-core::excel_t22` 是 ADR-0121 D9 第 3 步与
 TASK-476 卡面明确授权的 production-private 边界；未修改公共 trait、protocol/schema、
 ErrorCode、依赖、`Cargo.toml`/`Cargo.lock`、platform-windows 或 production assembly。
+
+独立 review 发现 3 个 P1 + 3 个 P2，已全部修复并新增回归测试：TaskEndTicket
+字段/构造器收回 crate 私有；Windows 增加 `FILE_ATTRIBUTE_REPARSE_POINT` 与祖先链
+拒绝；finalize/rollback 成功后的 digest 失败仍强制 shutdown/reap；rollback 前增加
+Host 侧 post-digest 冲突门；issued-token 历史改为有界且重复即 fail-closed，并在
+helper spawn 前检查；已带 post fingerprint 的 Anchor 在 capture/precheck 阶段拒绝。
 
 ### 6. 更合理做法
 

@@ -39,6 +39,7 @@ enum FakeFlag {
     MismatchPreDigest,
     FailRollback,
     FailFinalize,
+    DriftAfterFinalize,
     FailClose,
     FailShutdown,
     FailTerminate,
@@ -125,6 +126,14 @@ impl Clock for TestClock {
 
 struct SequenceTokens {
     next: AtomicU64,
+}
+
+struct FixedTokens;
+
+impl ExcelT22TokenSource for FixedTokens {
+    fn next_token(&self) -> Result<String, ExcelT22Error> {
+        Ok("excel-t22-fixed-session-token-00000001".to_owned())
+    }
 }
 
 impl SequenceTokens {
@@ -426,7 +435,7 @@ impl ExcelT22HelperPort for FakeHelper {
         Ok(())
     }
 
-    fn finalize_saved(&mut self, _workbook_path: &Path) -> Result<(), ExcelT22Error> {
+    fn finalize_saved(&mut self, workbook_path: &Path) -> Result<(), ExcelT22Error> {
         let mut state = self
             .state
             .lock()
@@ -443,6 +452,13 @@ impl ExcelT22HelperPort for FakeHelper {
             return Err(fake_error("fake helper finalize requires Saved phase"));
         }
         state.phase = Some(ExcelT22HelperPhase::Closing);
+        if state.has(FakeFlag::DriftAfterFinalize) {
+            let mut bytes = fs::read(workbook_path)
+                .map_err(|error| fs_error("fake finalize drift read", error))?;
+            bytes.extend_from_slice(b"-post-finalize-drift");
+            fs::write(workbook_path, bytes)
+                .map_err(|error| fs_error("fake finalize drift write", error))?;
+        }
         drop(state);
         Ok(())
     }
@@ -834,6 +850,42 @@ fn test_write_and_save_rejects_anchor_digest_drift_and_expired_token() -> TestRe
         Some(ErrorCode::ToolInvalidArgs)
     );
     Ok(())
+}
+
+#[test]
+fn test_anchor_capture_rejects_already_consumed_anchor() -> TestResult {
+    let workbook = TestWorkbook::new()?;
+    let digest = current_digest(&workbook.path)?;
+    let fingerprint = fingerprint_for_digest(&digest)?;
+    let shadow = ShadowCopy::new(
+        ShadowCopyPath::parse("excel-l1/consumed.shadow")?,
+        digest.clone(),
+    );
+    let mut anchor = Anchor::new(
+        AnchorId::parse("anchor-consumed")?,
+        StepId::parse("step-consumed")?,
+        TargetId::parse("target-consumed")?,
+        Reversibility::L1Snapshot,
+        fingerprint.clone(),
+        AnchorKind::ShadowCopy {
+            shadow_copy: shadow,
+        },
+    )?;
+    anchor.record_post_fingerprint(fingerprint)?;
+    let result = ExcelT22AnchorCapture::new(anchor, "toolbus-1", "task-1", &workbook.path, digest);
+    assert_eq!(
+        result.err().map(|error| error.code()),
+        Some(ErrorCode::VerifyFailed)
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_reparse_attribute_bit_is_detected() {
+    assert!(super::files::attributes_have_reparse_point(0x0400));
+    assert!(super::files::attributes_have_reparse_point(0x0420));
+    assert!(!super::files::attributes_have_reparse_point(0x0020));
 }
 
 #[path = "excel_t22_input_tests.rs"]

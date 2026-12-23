@@ -84,7 +84,7 @@ pub struct ExcelT22ToolResult {
 
 impl ExcelT22ToolResult {
     #[must_use]
-    pub const fn new(data: Value, untrusted: bool) -> Self {
+    pub(crate) const fn new(data: Value, untrusted: bool) -> Self {
         Self { data, untrusted }
     }
 
@@ -142,17 +142,17 @@ impl ExcelT22CallContext {
     }
 
     #[must_use]
-    pub fn tool_bus_session_id(&self) -> &str {
+    pub(crate) fn tool_bus_session_id(&self) -> &str {
         &self.tool_bus_session_id
     }
 
     #[must_use]
-    pub fn task_id(&self) -> &str {
+    pub(crate) fn task_id(&self) -> &str {
         &self.task_id
     }
 
     #[must_use]
-    pub const fn task_expires_at_unix_ms(&self) -> Option<i64> {
+    pub(crate) const fn task_expires_at_unix_ms(&self) -> Option<i64> {
         self.task_expires_at_unix_ms
     }
 }
@@ -202,17 +202,17 @@ impl ExcelT22ProcessIdentity {
     }
 
     #[must_use]
-    pub const fn process_id(&self) -> u32 {
+    pub(crate) const fn process_id(&self) -> u32 {
         self.process_id
     }
 
     #[must_use]
-    pub const fn start_time_100ns(&self) -> u64 {
+    pub(crate) const fn start_time_100ns(&self) -> u64 {
         self.start_time_100ns
     }
 
     #[must_use]
-    pub fn executable_path(&self) -> &str {
+    pub(crate) fn executable_path(&self) -> &str {
         &self.executable_path
     }
 }
@@ -238,16 +238,16 @@ impl ExcelT22OpenResult {
     }
 
     #[must_use]
-    pub const fn helper_identity(&self) -> &ExcelT22ProcessIdentity {
+    pub(crate) const fn helper_identity(&self) -> &ExcelT22ProcessIdentity {
         &self.helper_identity
     }
 
     #[must_use]
-    pub const fn excel_identity(&self) -> &ExcelT22ProcessIdentity {
+    pub(crate) const fn excel_identity(&self) -> &ExcelT22ProcessIdentity {
         &self.excel_identity
     }
 
-    pub fn validate_distinct_identities(&self) -> Result<(), ExcelT22Error> {
+    pub(crate) fn validate_distinct_identities(&self) -> Result<(), ExcelT22Error> {
         if self.helper_identity == self.excel_identity
             || self.helper_identity.process_id() == self.excel_identity.process_id()
             || self.helper_identity.start_time_100ns() == 0

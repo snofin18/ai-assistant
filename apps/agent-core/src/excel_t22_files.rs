@@ -25,6 +25,7 @@ pub struct ValidatedWorkbookFile {
 
 pub fn validate_workbook_file(workbook_path: &str) -> Result<ValidatedWorkbookFile, ExcelT22Error> {
     let requested = validate_workbook_path_text(workbook_path)?;
+    validate_no_reparse_chain(&requested, "workbook_path")?;
     let metadata = fs::symlink_metadata(&requested)
         .map_err(|error| map_workbook_io_error("read workbook metadata", &requested, &error))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -66,6 +67,7 @@ pub fn validate_workbook_file(workbook_path: &str) -> Result<ValidatedWorkbookFi
 }
 
 pub fn hash_existing_workbook(path: &Path) -> Result<ContentDigest, ExcelT22Error> {
+    validate_no_reparse_chain(path, "bound workbook")?;
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| map_workbook_io_error("read workbook metadata", path, &error))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -177,6 +179,51 @@ fn paths_match(requested: &Path, canonical: &Path) -> bool {
     {
         requested == canonical
     }
+}
+
+fn validate_no_reparse_chain(path: &Path, context: &str) -> Result<(), ExcelT22Error> {
+    #[cfg(windows)]
+    {
+        for ancestor in path
+            .ancestors()
+            .filter(|candidate| !candidate.as_os_str().is_empty())
+        {
+            let metadata = fs::symlink_metadata(ancestor).map_err(|error| {
+                map_workbook_io_error("read workbook ancestor metadata", ancestor, &error)
+            })?;
+            if metadata.file_type().is_symlink() || metadata_is_reparse(&metadata) {
+                return Err(invalid_arguments(format!(
+                    "{context} must not contain symlink or reparse-point components"
+                )));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|error| map_workbook_io_error("read workbook metadata", path, &error))?;
+        if metadata.file_type().is_symlink() {
+            return Err(invalid_arguments(format!(
+                "{context} must not be a symlink"
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+#[cfg(windows)]
+fn metadata_is_reparse(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    attributes_have_reparse_point(metadata.file_attributes())
+}
+
+#[cfg(windows)]
+pub(super) const fn attributes_have_reparse_point(attributes: u32) -> bool {
+    attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 #[cfg(windows)]

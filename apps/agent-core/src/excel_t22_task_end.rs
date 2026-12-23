@@ -26,16 +26,16 @@ pub enum ExcelT22TaskDisposition {
 /// One active task-end transaction awaiting the recovery sweep result.
 #[derive(Debug)]
 pub struct ExcelT22TaskEndTicket {
-    pub registry_id: u64,
-    pub ticket_id: u64,
-    pub task_id: String,
-    pub tool_bus_session_id: String,
-    pub cleanup_error: Option<ExcelT22Error>,
+    pub(crate) registry_id: u64,
+    pub(crate) ticket_id: u64,
+    pub(crate) task_id: String,
+    pub(crate) tool_bus_session_id: String,
+    pub(crate) cleanup_error: Option<ExcelT22Error>,
 }
 
 impl ExcelT22TaskEndTicket {
     #[must_use]
-    pub const fn new(
+    pub(crate) const fn new(
         registry_id: u64,
         ticket_id: u64,
         task_id: String,
@@ -96,35 +96,7 @@ where
     }
 
     match session.phase {
-        SessionPhase::Saved => {
-            let _receipt = session.receipt.as_ref().ok_or_else(|| {
-                fatal("Excel saved session is missing its validated helper receipt")
-            })?;
-            match disposition {
-                ExcelT22TaskDisposition::Committed => {
-                    helper.finalize_saved(&session.workbook_path)?;
-                    let digest = hash_existing_workbook(&session.workbook_path)?;
-                    let expected = session.post_file_digest.as_ref().ok_or_else(|| {
-                        fatal("Excel saved session is missing its post-file digest")
-                    })?;
-                    if digest != *expected {
-                        return Err(verify_failed(
-                            "finalize_saved target digest differs from the validated post digest",
-                        ));
-                    }
-                }
-                ExcelT22TaskDisposition::Rollback | ExcelT22TaskDisposition::CancelUnsaved => {
-                    helper.rollback()?;
-                    let digest = hash_existing_workbook(&session.workbook_path)?;
-                    if digest != session.pre_file_digest {
-                        return Err(verify_failed(
-                            "helper rollback did not restore the session pre-file digest",
-                        ));
-                    }
-                }
-            }
-            shutdown_closing_helper(helper)
-        }
+        SessionPhase::Saved => cleanup_saved_helper(helper, session, disposition),
         SessionPhase::Writing | SessionPhase::Incident => {
             if session.save_attempted {
                 if helper.phase().is_some() {
@@ -141,6 +113,123 @@ where
             }
             cleanup_unsaved_helper(helper, disposition)
         }
+    }
+}
+
+fn cleanup_saved_helper<H>(
+    helper: &mut H,
+    session: &SessionRecord,
+    disposition: ExcelT22TaskDisposition,
+) -> Result<(), ExcelT22Error>
+where
+    H: ExcelT22HelperPort,
+{
+    let _receipt = session
+        .receipt
+        .as_ref()
+        .ok_or_else(|| fatal("Excel saved session is missing its validated helper receipt"))?;
+    let disposition_result = execute_saved_disposition(helper, session, disposition);
+    finish_saved_cleanup(helper, disposition_result)
+}
+
+fn execute_saved_disposition<H>(
+    helper: &mut H,
+    session: &SessionRecord,
+    disposition: ExcelT22TaskDisposition,
+) -> Result<(), ExcelT22Error>
+where
+    H: ExcelT22HelperPort,
+{
+    match disposition {
+        ExcelT22TaskDisposition::Committed => {
+            helper.finalize_saved(&session.workbook_path)?;
+            let digest = hash_existing_workbook(&session.workbook_path)?;
+            let expected = session
+                .post_file_digest
+                .as_ref()
+                .ok_or_else(|| fatal("Excel saved session is missing its post-file digest"))?;
+            if digest != *expected {
+                return Err(verify_failed(
+                    "finalize_saved target digest differs from the validated post digest",
+                ));
+            }
+        }
+        ExcelT22TaskDisposition::Rollback | ExcelT22TaskDisposition::CancelUnsaved => {
+            let current = hash_existing_workbook(&session.workbook_path)?;
+            let expected_post = session
+                .post_file_digest
+                .as_ref()
+                .ok_or_else(|| fatal("Excel saved session is missing its post-file digest"))?;
+            if current != *expected_post {
+                return Err(verify_failed(
+                    "current workbook file digest differs from the recorded post-save baseline; rollback blocked",
+                ));
+            }
+            helper.rollback()?;
+            let digest = hash_existing_workbook(&session.workbook_path)?;
+            if digest != session.pre_file_digest {
+                return Err(verify_failed(
+                    "helper rollback did not restore the session pre-file digest",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn finish_saved_cleanup<H>(
+    helper: &mut H,
+    disposition_result: Result<(), ExcelT22Error>,
+) -> Result<(), ExcelT22Error>
+where
+    H: ExcelT22HelperPort,
+{
+    if disposition_result.is_ok() {
+        return match helper.phase() {
+            Some(ExcelT22HelperPhase::Closing) => shutdown_closing_helper(helper),
+            Some(_) => {
+                let cleanup = helper.terminate();
+                Err(match cleanup {
+                    Ok(()) if helper.phase().is_none() => fatal(
+                        "Excel helper did not expose Closing phase after saved disposition; helper was terminated",
+                    ),
+                    Ok(()) => fatal(
+                        "Excel helper remained active after invalid saved-disposition cleanup",
+                    ),
+                    Err(error) => fatal(format!(
+                        "Excel helper did not expose Closing phase after saved disposition and termination failed: {error}"
+                    )),
+                })
+            }
+            None => Err(fatal(
+                "Excel helper exited without exposing the required Closing phase",
+            )),
+        };
+    }
+    let primary = disposition_result
+        .err()
+        .unwrap_or_else(|| fatal("Excel saved disposition failed without an error"));
+    match helper.phase() {
+        Some(ExcelT22HelperPhase::Closing) => Err(match shutdown_closing_helper(helper) {
+            Ok(()) => primary,
+            Err(cleanup) => fatal(format!(
+                "{primary}; helper shutdown after disposition failure also failed: {cleanup}"
+            )),
+        }),
+        Some(_) => {
+            if let Err(cleanup) = helper.terminate() {
+                return Err(fatal(format!(
+                    "{primary}; helper termination after disposition failure also failed: {cleanup}"
+                )));
+            }
+            if helper.phase().is_some() {
+                return Err(fatal(format!(
+                    "{primary}; helper remained active after disposition-failure termination"
+                )));
+            }
+            Err(primary)
+        }
+        None => Err(primary),
     }
 }
 
