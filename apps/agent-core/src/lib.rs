@@ -32,6 +32,8 @@ mod error;
 #[cfg(test)]
 #[path = "excel_t21.rs"]
 pub mod excel_t21;
+#[doc(hidden)]
+pub mod excel_t22;
 pub(crate) mod handler_support;
 pub mod notepad_files;
 pub mod notepad_handlers;
