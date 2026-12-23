@@ -112,7 +112,6 @@ where
                             "finalize_saved target digest differs from the validated post digest",
                         ));
                     }
-                    shutdown_closing_helper(helper)
                 }
                 ExcelT22TaskDisposition::Rollback | ExcelT22TaskDisposition::CancelUnsaved => {
                     helper.rollback()?;
@@ -122,9 +121,9 @@ where
                             "helper rollback did not restore the session pre-file digest",
                         ));
                     }
-                    shutdown_closing_helper(helper)
                 }
             }
+            shutdown_closing_helper(helper)
         }
         SessionPhase::Writing | SessionPhase::Incident => {
             if session.save_attempted {
