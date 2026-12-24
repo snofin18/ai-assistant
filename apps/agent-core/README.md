@@ -159,9 +159,10 @@ TASK-029 的 binary-layer Host 装配库。
 - TASK-476 Done 已落地 production-private `excel_t22` writable registry、两个
   handler、Runtime L1 anchor 元数据绑定与两阶段 task-end；PR #1181 / merge
   `989f5b0` / main CI `51272070905` success。
-- TASK-477 Review 已在 Windows binary composition root 提供私有 `excel_t22_windows`
+- TASK-477 Done 已在 Windows binary composition root 提供私有 `excel_t22_windows`
   concrete helper-port adapter、OS CSPRNG token source 与
-  `ExcelSaveHelperClient::terminate`；functional assembly 显式注入、当前 wired
+  `ExcelSaveHelperClient::terminate`；PR #1194 / merge `561a1027` / main CI
+  `51541624119` success。functional assembly 显式注入、当前 wired
   runtime 真实 Excel/COM 验收、T2.1
   production elevation、ToolBus、`tools.json`、rollback recipe、assembly 仍保持关闭。
 
