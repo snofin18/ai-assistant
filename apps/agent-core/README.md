@@ -71,6 +71,14 @@ TASK-029 的 binary-layer Host 装配库。
   `RecoveryProvider` 与仓库外 journal root，startup sweep 完成前不启动 ToolBus；
   recovery-enabled task-end 必须先得到 clean receipt 才释放 anchor/approval，
   shutdown 也提供收口 sweep。它不开放 Excel Tool、COM save 或 production assembly。
+- TASK-477 在 Windows binary composition root 提供私有 `excel_t22_windows` concrete
+  adapter（不进入 Host 库 API）：专用 worker 线程独占非 `Send` 的
+  `ExcelSaveHelperClient` 并实现
+  `ExcelT22HelperPort`，映射稳定 numeric journal ids、closed selector/scalar/receipt/
+  identity/phase 与 OS CSPRNG token source；错误保留 `ErrorCode` 但不复制可能含
+  PID/路径的原始 supervisor 文本。二进制根只导出
+  `WindowsExcelT22CompositionRoot` 构造 facade；不注册 ToolBus、不修改 functional
+  assembly。
 
 ## 边界
 
@@ -149,11 +157,13 @@ TASK-029 的 binary-layer Host 装配库。
 - TASK-406 只证明私有 write-port 状态机与 fake 双读契约；真实 COM write/save、文件
   shadow copy、写后实际语义校准与 production Excel surface 仍未实现。
 - TASK-476 Done 已落地 production-private `excel_t22` writable registry、两个
-  handler、Runtime L1 anchor 元数据绑定与两阶段 task-end；测试只用显式注入的 fake
-  helper port。PR #1181 / merge `989f5b0` / main CI `51272070905` success；
-  Windows concrete client adapter、binary composition-root 注入、T2.1
-  production elevation、ToolBus、`tools.json`、rollback recipe、assembly 与真实
-  Excel/COM 仍保持关闭。
+  handler、Runtime L1 anchor 元数据绑定与两阶段 task-end；PR #1181 / merge
+  `989f5b0` / main CI `51272070905` success。
+- TASK-477 Review 已在 Windows binary composition root 提供私有 `excel_t22_windows`
+  concrete helper-port adapter、OS CSPRNG token source 与
+  `ExcelSaveHelperClient::terminate`；functional assembly 显式注入、当前 wired
+  runtime 真实 Excel/COM 验收、T2.1
+  production elevation、ToolBus、`tools.json`、rollback recipe、assembly 仍保持关闭。
 
 ## 相关文档
 

@@ -311,6 +311,14 @@
   `start_session -> heartbeat -> shutdown(control_closed)`、第二路 spawn 前拒绝和
   Drop 回收，不启动真实 Excel/COM，也不开放 ToolBus、`tools.json`、rollback recipe
   或 production assembly。
+- **Excel T2.2 session token and explicit client termination are production-private**
+  （TASK-477 / ADR-0121 D5/D7）：`generate_excel_t22_session_token()` 通过既有 OS CSPRNG
+  生成 64 字符小写 hex opaque token，满足 32..=128-byte 边界且不进入命令行、日志或
+  journal。`ExcelSaveHelperClient::terminate()` 同步终止并 reap 自有 helper 树、保留
+  durable early journals，仅在终止与 pipe close 均成功后清空 session 与全 Host
+  active-helper permit；终止或关闭失败保留所有权并返回 typed `Fatal`。agent-core
+  binary composition root 的私有 Windows adapter 只由专用 worker 线程独占该非 `Send`
+  client，不新增 `unsafe impl Send`，且不开放 functional assembly 或 ToolBus。
 - **Excel save-helper real acceptance harness is default-ignored**（TASK-468 /
   ADR-0113 / ADR-0118 / ADR-0120）：`tests/excel_save_helper_real_acceptance.rs`
   启动真实 `assistant-excel-save-helper`，通过认证 local-control IPC 发送
