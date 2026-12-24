@@ -1,6 +1,6 @@
 # TASK-477 Excel T2.2 Windows concrete helper-port adapter
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Windows concrete helper-port adapter
 - 依赖：ADR-0121 Accepted；TASK-472 / TASK-473 / TASK-474 / TASK-475 / TASK-476 Done
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -123,7 +123,7 @@ git diff --check
 - [x] 定向测试、crate 回归、fmt/clippy/arch/治理门禁与 `git diff --check` 全绿。
 - [x] 独立 review 首轮 1 P1 + 3 P2 + 1 P3、复审 2 P2 与最终复核 1 P2 全部修复；
       确认轮 No findings（P0-P2）。
-- [ ] 实现 PR / CI / merge / post-merge main CI 完成；Done evidence 由独立回填 PR
+- [x] 实现 PR / CI / merge / post-merge main CI 完成；Done evidence 已由独立回填 PR
       翻转本卡并补全证据。
 
 ---
@@ -200,7 +200,7 @@ git diff --check
 - [x] 定向/crate/真实 binary/clippy/arch/fmt 与全部治理门禁通过。
 - [x] 独立 review 首轮 1 P1 + 3 P2 + 1 P3、复审 2 P2 与最终复核 1 P2 已处理；
       确认轮 No findings（P0-P2）。
-- [ ] 实现 PR / CI / merge / main CI 与 Done evidence 回填待完成。
+- [x] 实现 PR / CI / merge / main CI 与 Done evidence 回填完成。
 
 ### 5. 偏差
 
@@ -250,7 +250,8 @@ PR/CI 操作均使用显式 `shell=powershell`。
 - TaskEnd 调用方需使用同一 `helper_journal_ids` 十进制映射，不匹配时不得清理旧 evidence。
 - 当前 wired runtime 的真实 Excel/COM 单次/10 次 finalize/rollback、crash/hang 验收，
   以及 T2.1 production elevation、`tools.json`/rollback recipe/ToolBus/assembly 仍关闭。
-- 独立确认轮已返回 No findings（P0-P2）；实现 PR/CI/merge/main CI 证据待收口。
+- 独立确认轮已返回 No findings（P0-P2）；实现 PR/CI/merge/main CI 与 Done evidence
+  已收口，见 §10。
 
 ### 8. 新增长期记忆
 
@@ -263,3 +264,27 @@ PR/CI 操作均使用显式 `shell=powershell`。
 2. `start_and_open` 失败清理是否只终止仍活跃的 helper，保留主错误与 typed cleanup 合并。
 3. `terminate()` 是否只在终止+pipe close 均成功后清空 session/permit，并保留 durable
    early journals；错误文本是否仍可能泄漏 PID/路径。
+
+### 10. Done evidence（2026-12-24）
+
+- 实现 PR：[#1194](https://github.com/snofin18/ai-assistant/pull/1194)，head
+  `4e6c0847cc7d3dccfc68d3e774eae83f141666ef`；push run `51531508236` 与
+  pull_request run `51531755112` 合计 22 个上下文完成（21 success + 1 skipped，
+  0 failed）。两次 macOS job 初次为空 runner 队列取消（`runnerName=null`、
+  `steps=[]`），按 job 重跑后均 SUCCESS。
+- 独立 review：首轮 1 P1 + 3 P2 + 1 P3，复审 P0/P1 清零但仍 2 P2，最终复核再发现
+  1 P2；全部修复后独立确认轮 No findings（P0-P2）。
+- Merge：`561a1027aa99baeb8e1debea4051b95ef35e6dcb`（`2026-12-24T08:03:32Z`）。
+- Post-merge main CI：run `51541624119` attempt 1 success（10 success + 1 skipped，
+  0 failed）。
+- Done evidence 回填分支：`codex/task-477-done-evidence`，仅同步本卡、
+  `apps/agent-core/README.md`、`plans/stage-2-excel.md`、`PLAN.md`、`README.md`
+  与 `LEDGER.md`，不改实现、依赖、契约或 production surface。
+- 回填树本地门禁：`cargo fmt --all --check`；agent-core binary adapter 11 passed；
+  agent-core lib 243 passed / 1 ignored；`cargo test -p assistant-agent-core --no-run`；
+  agent-core clippy `-D warnings`（exit 0，仅既有 `unknown_lints` 提示）；
+  platform client lib 14 passed；platform supervisor lib 5 passed；真实 helper client
+  binary 4 passed；platform clippy `-D warnings`；`assistant-core` arch 10 passed；
+  hygiene 640/0E/342W；check-comments 640/0E/80W；card-check 380/0E/819W；
+  docscan 902/0E/183W；refscan 1588/0E/0W；check-ledger 0E/0W；
+  `git diff --check` 全通过。
