@@ -8,6 +8,10 @@
 mod browser_runtime;
 #[cfg(windows)]
 mod browser_task_runtime;
+#[cfg(windows)]
+mod excel_t22_windows;
+#[cfg(windows)]
+pub use excel_t22_windows::WindowsExcelT22CompositionRoot;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

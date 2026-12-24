@@ -174,3 +174,47 @@ fn test_client_drop_terminates_and_reaps_real_helper() -> PlatformResult<()> {
     assert_eq!(directory_entry_count(&workspace.journal_root)?, 2);
     Ok(())
 }
+
+#[test]
+fn test_client_terminate_reaps_helper_and_preserves_early_journals() -> PlatformResult<()> {
+    let _guard = test_lock()?;
+    let workspace = TestWorkspace::new()?;
+    let mut client = ExcelSaveHelperClient::new(workspace.config()?);
+    assert_eq!(
+        client.start_session(477, 477_001, &workspace.workbook_path)?,
+        ExcelSaveHelperPhase::Open
+    );
+    let helper_pid = client
+        .helper_identity()
+        .map(|identity| identity.process_id)
+        .ok_or_else(|| PlatformError::new(ErrorCode::Fatal, "helper identity was not captured"))?;
+    client.terminate()?;
+    assert!(client.phase().is_none());
+    assert!(client.helper_identity().is_none());
+    assert!(client.excel_identity().is_none());
+    assert_process_gone(helper_pid)?;
+    assert_eq!(directory_entry_count(&workspace.journal_root)?, 2);
+    let Err(second) = client.terminate() else {
+        return Err(PlatformError::new(
+            ErrorCode::Fatal,
+            "second terminate unexpectedly succeeded",
+        ));
+    };
+    assert_eq!(second.code(), ErrorCode::ToolInvalidArgs);
+
+    let mut replacement = ExcelSaveHelperClient::new(workspace.config()?);
+    assert_eq!(
+        replacement.start_session(477, 477_002, &workspace.workbook_path)?,
+        ExcelSaveHelperPhase::Open
+    );
+    let replacement_pid = replacement
+        .helper_identity()
+        .map(|identity| identity.process_id)
+        .ok_or_else(|| {
+            PlatformError::new(ErrorCode::Fatal, "replacement helper identity missing")
+        })?;
+    let shutdown = replacement.shutdown()?;
+    assert!(shutdown.control_closed());
+    assert_process_gone(replacement_pid)?;
+    Ok(())
+}

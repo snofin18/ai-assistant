@@ -759,3 +759,25 @@ fn test_save_receipt_rejects_binding_digest_and_range_drift() -> PlatformResult<
     assert_eq!(error.code(), ErrorCode::VerifyFailed);
     Ok(())
 }
+
+#[test]
+fn test_excel_t22_session_token_is_bounded_unique_and_cryptographic() -> PlatformResult<()> {
+    let first = generate_excel_t22_session_token()?;
+    let second = generate_excel_t22_session_token()?;
+    assert!((32..=128).contains(&first.len()));
+    assert!(
+        first
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    );
+    assert_ne!(first, second);
+    Ok(())
+}
+
+#[test]
+fn test_control_close_error_is_always_fatal() {
+    let source = PlatformError::new(ErrorCode::PlatformPermission, "access is denied");
+    let error = map_control_close_error(&source);
+    assert_eq!(error.code(), ErrorCode::Fatal);
+    assert!(error.message().contains("active helper pipe close failed"));
+}

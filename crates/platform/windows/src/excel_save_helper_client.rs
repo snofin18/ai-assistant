@@ -53,6 +53,22 @@ pub use crate::excel_save_helper_client_receipt::ExcelSaveHelperSaveReceipt;
 pub use crate::excel_save_helper_supervisor::ProcessIdentity as ExcelSaveHelperProcessIdentity;
 
 static ACTIVE_WRITABLE_HELPER: AtomicBool = AtomicBool::new(false);
+const EXCEL_T22_SESSION_TOKEN_BYTES: usize = 32;
+
+/// Generates one bounded opaque CSPRNG token for an Excel T2.2 writable session.
+///
+/// The result is 64 lowercase ASCII hexadecimal characters, satisfying the
+/// registry's 32..=128 byte opaque-token bound, and comes only from the OS CSPRNG.
+///
+/// # Errors
+///
+/// Returns `Fatal` when random generation or hexadecimal encoding fails.
+pub fn generate_excel_t22_session_token() -> PlatformResult<String> {
+    random_hex(
+        EXCEL_T22_SESSION_TOKEN_BYTES,
+        "Excel T2.2 writable session token",
+    )
+}
 
 /// Result of the final helper shutdown request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +115,7 @@ impl Drop for ActiveWritableHelperPermit {
 }
 
 struct HelperSession {
-    helper: SupervisedHelper,
+    helper: Option<SupervisedHelper>,
     control: LocalControlClient,
     helper_identity: ProcessIdentity,
     pipe_nonce: String,
@@ -200,7 +216,7 @@ impl ExcelSaveHelperClient {
         };
         self.active_permit = Some(permit);
         self.session = Some(HelperSession {
-            helper,
+            helper: Some(helper),
             control,
             helper_identity,
             pipe_nonce: pipe_name,
@@ -454,7 +470,11 @@ impl ExcelSaveHelperClient {
                 .session
                 .as_mut()
                 .ok_or_else(|| invalid_response("helper session vanished during shutdown"))?;
-            session.helper.wait_for_exit(timeout)
+            session
+                .helper
+                .as_mut()
+                .ok_or_else(|| invalid_response("helper was already reaped during shutdown"))?
+                .wait_for_exit(timeout)
         });
         let Some(mut session) = self.session.take() else {
             return Err(invalid_response("helper session vanished during shutdown"));
@@ -488,6 +508,28 @@ impl ExcelSaveHelperClient {
                 cleanup_after_error(error, cleanup)
             }
         }
+    }
+
+    /// Terminate and reap the owned helper tree without deleting durable journals.
+    ///
+    /// This explicit task-end path is used when a save attempt has no validated
+    /// saved receipt; it never claims rollback or finalization success. Returns
+    /// `ToolInvalidArgs` when no active helper session is owned. On termination or
+    /// pipe-close failure the session and process-wide permit remain owned so no
+    /// cleanup success is reported.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ToolInvalidArgs` without an active session and `Fatal` when the
+    /// owned helper tree cannot be terminated/reaped or its pipe cannot close.
+    pub fn terminate(&mut self) -> PlatformResult<()> {
+        let Some(session) = self.session.as_mut() else {
+            return Err(invalid_request("no Excel save helper session is active"));
+        };
+        terminate_session(session)?;
+        self.session = None;
+        self.active_permit.take();
+        Ok(())
     }
 
     fn validate_workbook_binding(&self, workbook_path: &Path) -> PlatformResult<PathBuf> {
@@ -729,13 +771,29 @@ fn terminate_helper_and_close(
 }
 
 fn terminate_session(session: &mut HelperSession) -> PlatformResult<()> {
-    session.helper.terminate().map(|_| ()).map_err(|error| {
-        PlatformError::new(
-            ErrorCode::Fatal,
-            format!("active helper termination failed: {error}"),
-        )
-    })?;
-    session.control.close()
+    if let Some(helper) = session.helper.as_mut() {
+        helper.terminate().map(|_| ()).map_err(|error| {
+            PlatformError::new(
+                ErrorCode::Fatal,
+                format!("active helper termination failed: {error}"),
+            )
+        })?;
+        session.helper = None;
+    }
+    close_control_pipe(&mut session.control)
+}
+
+fn close_control_pipe(control: &mut LocalControlClient) -> PlatformResult<()> {
+    control
+        .close()
+        .map_err(|error| map_control_close_error(&error))
+}
+
+fn map_control_close_error(error: &PlatformError) -> PlatformError {
+    PlatformError::new(
+        ErrorCode::Fatal,
+        format!("active helper pipe close failed: {error}"),
+    )
 }
 
 fn cleanup_after_error<T>(
