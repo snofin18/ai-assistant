@@ -281,3 +281,6 @@ fn test_runtime_check_requires_explicit_pe_images_for_both_roles() -> Result<(),
     assert!(parsed.journal_root.is_absolute());
     Ok(())
 }
+
+#[path = "excel_t22_runtime_acceptance_tests.rs"]
+mod acceptance;

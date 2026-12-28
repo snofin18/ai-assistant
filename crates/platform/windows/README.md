@@ -319,6 +319,13 @@
   active-helper permit；终止或关闭失败保留所有权并返回 typed `Fatal`。agent-core
   binary composition root 的私有 Windows adapter 只由专用 worker 线程独占该非 `Send`
   client，不新增 `unsafe impl Send`，且不开放 functional assembly 或 ToolBus。
+- **Excel save-helper abort gives in-flight cleanup a bounded grace window**
+  （TASK-480 / ADR-0121 D5/D8）：`ExcelSaveHelperClient` 的 abort/terminate 路径先关闭
+  control pipe，让 in-flight helper 完成当前请求、观察 broken pipe 并执行自清理
+  `cleanup_open`，再以 15 秒有界窗口等待退出；仅在仍不退出时才兜底终止 helper tree。
+  真实 Open timeout 验收证明 COM 启动的 Excel 可能不在 helper Job Object 内；立即
+  `taskkill /T` helper 会留下无身份 journal 可恢复的孤儿 Excel。该修复只改失败清理
+  顺序，不改变成功路径、公共 API、schema 或 production surface。
 - **Excel save-helper real acceptance harness is default-ignored**（TASK-468 /
   ADR-0113 / ADR-0118 / ADR-0120）：`tests/excel_save_helper_real_acceptance.rs`
   启动真实 `assistant-excel-save-helper`，通过认证 local-control IPC 发送

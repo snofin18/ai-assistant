@@ -26,22 +26,28 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use assistant_agent_core::excel_t22::{
-    ExcelT22CallContext, ExcelT22Error, ExcelT22TaskDisposition, ExcelT22TokenSource,
-    ExcelT22ToolResult, ExcelT22WritableHandlers,
+    ExcelT22AnchorCapture, ExcelT22AnchorHandle, ExcelT22CallContext, ExcelT22Error,
+    ExcelT22TaskDisposition, ExcelT22TokenSource, ExcelT22ToolResult, ExcelT22WritableHandlers,
 };
 use assistant_platform_api::{
-    ErrorCode, MAX_RECOVERY_JOURNAL_FAMILIES, PlatformError, RecoveryIssue, RecoveryMode,
-    RecoveryProvider, RecoveryReceipt, RecoveryRequest, Timeout,
+    ErrorCode, Fingerprint, MAX_RECOVERY_JOURNAL_FAMILIES, PlatformError, RecoveryIssue,
+    RecoveryMode, RecoveryProvider, RecoveryReceipt, RecoveryRequest, Timeout,
 };
 use assistant_platform_windows::WindowsRecoveryProvider;
 use assistant_platform_windows::excel_save_helper_client::ExcelSaveHelperConfig;
 use assistant_storage::SystemClock;
+use assistant_undo::{
+    Anchor, AnchorId, AnchorKind, ContentDigest, Reversibility, ShadowCopy, ShadowCopyPath, StepId,
+    TargetId,
+};
 use serde_json::{Map, Value};
 
 use crate::excel_t22_windows::{WindowsExcelT22CompositionRoot, WindowsExcelT22HelperPort};
 
 const MIN_HELPER_TIMEOUT_MS: u64 = 100;
 const MAX_HELPER_TIMEOUT_MS: u64 = 30_000;
+const RUNTIME_CHECK_DIGEST: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
 
 /// Validated task/ToolBus identities retained for both handlers and recovery.
 pub struct WindowsExcelT22WiredCall {
@@ -151,6 +157,20 @@ impl WindowsExcelT22WiredRuntime {
     ) -> Result<ExcelT22ToolResult, ExcelT22Error> {
         self.ensure_recovery_gate_available()?;
         self.handlers.open_writable(call.context(), arguments)
+    }
+
+    /// Captures one Runtime L1 anchor binding before `write_and_save`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fatal` when an earlier recovery sweep blocked this runtime, or the
+    /// handler's typed anchor validation/capacity error.
+    pub fn capture_l1_anchor(
+        &self,
+        capture: ExcelT22AnchorCapture,
+    ) -> Result<ExcelT22AnchorHandle, ExcelT22Error> {
+        self.ensure_recovery_gate_available()?;
+        self.handlers.capture_l1_anchor(capture)
     }
 
     /// Routes one `excel.range.write_and_save` call through the wired handlers.
@@ -357,6 +377,11 @@ async fn run_runtime_check(arguments: &[String]) -> Result<RuntimeCheckReport, S
         None,
     )
     .map_err(|error| format!("call binding failed with {:?}", error.code()))?;
+    let anchor_capture = runtime_check_anchor_capture(&call)
+        .map_err(|error| format!("anchor binding failed with {:?}", error.code()))?;
+    let _anchor = runtime
+        .capture_l1_anchor(anchor_capture)
+        .map_err(|error| format!("anchor capture failed with {:?}", error.code()))?;
     let empty_arguments = Map::new();
     let _ = runtime
         .open_writable(&call, &empty_arguments)
@@ -383,6 +408,37 @@ async fn run_runtime_check(arguments: &[String]) -> Result<RuntimeCheckReport, S
         handler_probes: 2,
         shutdown_journals: shutdown.journals().len(),
     })
+}
+
+fn runtime_check_anchor_capture(
+    call: &WindowsExcelT22WiredCall,
+) -> Result<ExcelT22AnchorCapture, ExcelT22Error> {
+    let invalid = |detail: &str| ExcelT22Error::new(ErrorCode::Fatal, detail);
+    let digest =
+        ContentDigest::parse(RUNTIME_CHECK_DIGEST).map_err(|_| invalid("anchor digest invalid"))?;
+    let fingerprint = Fingerprint::parse(format!("{}{RUNTIME_CHECK_DIGEST}", Fingerprint::PREFIX))
+        .map_err(|_| invalid("anchor fingerprint invalid"))?;
+    let shadow_path = ShadowCopyPath::parse("excel-l1/runtime-check.shadow")
+        .map_err(|_| invalid("anchor shadow path invalid"))?;
+    let shadow = ShadowCopy::new(shadow_path, digest.clone());
+    let anchor = Anchor::new(
+        AnchorId::parse("anchor-runtime-check").map_err(|_| invalid("anchor id invalid"))?,
+        StepId::parse("step-runtime-check").map_err(|_| invalid("step id invalid"))?,
+        TargetId::parse("target-runtime-check").map_err(|_| invalid("target id invalid"))?,
+        Reversibility::L1Snapshot,
+        fingerprint,
+        AnchorKind::ShadowCopy {
+            shadow_copy: shadow,
+        },
+    )
+    .map_err(|_| invalid("anchor construction invalid"))?;
+    ExcelT22AnchorCapture::new(
+        anchor,
+        call.tool_bus_session_id().to_owned(),
+        call.task_id().to_owned(),
+        r"C:\task480-runtime-check.xlsx",
+        digest,
+    )
 }
 
 #[derive(Default)]

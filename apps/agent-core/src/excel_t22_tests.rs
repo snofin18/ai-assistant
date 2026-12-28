@@ -375,11 +375,15 @@ impl ExcelT22HelperPort for FakeHelper {
         fs::write(workbook_path, &after).map_err(|error| fs_error("fake save write", error))?;
         let post_digest = digest_bytes(&after).map_err(|error| fake_error(&error.to_string()))?;
         let post_fp = fingerprint_for_digest(&post_digest)?;
+        // Real receipts carry a workbook-metadata fingerprint, distinct from
+        // the Runtime L1 file-digest fingerprint captured in the anchor.
+        let workbook_fp = Fingerprint::parse(format!("sha256:{}", "1".repeat(64)))
+            .map_err(|error| fake_error(&error.to_string()))?;
         let receipt_pre = if state.has(FakeFlag::MismatchPreDigest) {
             Fingerprint::parse(format!("sha256:{}", "0".repeat(64)))
                 .map_err(|error| fake_error(&error.to_string()))?
         } else {
-            pre_fp.clone()
+            pre_fp
         };
         let path_text = workbook_path
             .to_str()
@@ -390,8 +394,8 @@ impl ExcelT22HelperPort for FakeHelper {
             "resolved_range": resolved_range_for(selector),
             "scalar_kind": scalar_kind_name(scalar),
             "scalar_readback_verified": true,
-            "workbook_fingerprint_before": pre_fp.as_str(),
-            "workbook_fingerprint_after": post_fp.as_str(),
+            "workbook_fingerprint_before": workbook_fp.as_str(),
+            "workbook_fingerprint_after": workbook_fp.as_str(),
             "pre_file_sha256": receipt_pre.as_str(),
             "post_file_sha256": post_fp.as_str(),
             "shadow_id": "fake-shadow-1",

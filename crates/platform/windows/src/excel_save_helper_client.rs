@@ -54,6 +54,7 @@ pub use crate::excel_save_helper_supervisor::ProcessIdentity as ExcelSaveHelperP
 
 static ACTIVE_WRITABLE_HELPER: AtomicBool = AtomicBool::new(false);
 const EXCEL_T22_SESSION_TOKEN_BYTES: usize = 32;
+const ABORT_REAP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Generates one bounded opaque CSPRNG token for an Excel T2.2 writable session.
 ///
@@ -518,6 +519,12 @@ impl ExcelSaveHelperClient {
     /// pipe-close failure the session and process-wide permit remain owned so no
     /// cleanup success is reported.
     ///
+    /// The abort path closes the control pipe first and gives the helper one
+    /// bounded grace window to observe the broken pipe and clean up an owned COM
+    /// Excel process before falling back to helper-tree termination. This avoids
+    /// leaving an open-phase Excel orphan when Excel is launched outside the
+    /// helper's Job Object.
+    ///
     /// # Errors
     ///
     /// Returns `ToolInvalidArgs` without an active session and `Fatal` when the
@@ -771,16 +778,34 @@ fn terminate_helper_and_close(
 }
 
 fn terminate_session(session: &mut HelperSession) -> PlatformResult<()> {
-    if let Some(helper) = session.helper.as_mut() {
-        helper.terminate().map(|_| ()).map_err(|error| {
-            PlatformError::new(
-                ErrorCode::Fatal,
-                format!("active helper termination failed: {error}"),
-            )
-        })?;
+    // Closing the control peer first lets an in-flight helper finish its current
+    // request, observe the broken response pipe, and run its own bounded cleanup
+    // (including a COM-launched Excel process that is not inside its Job Object).
+    // `wait_for_exit` falls back to an owned tree termination only after the
+    // bounded grace window expires.
+    let pipe_result = close_control_pipe(&mut session.control);
+    let helper_result = session.helper.as_mut().map_or(Ok(()), |helper| {
+        helper
+            .wait_for_exit(ABORT_REAP_TIMEOUT)
+            .map(|_| ())
+            .map_err(|error| {
+                PlatformError::new(
+                    ErrorCode::Fatal,
+                    format!("active helper graceful reap failed: {error}"),
+                )
+            })
+    });
+    if helper_result.is_ok() {
         session.helper = None;
     }
-    close_control_pipe(&mut session.control)
+    match (helper_result, pipe_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(helper_error), Ok(())) | (Ok(()), Err(helper_error)) => Err(helper_error),
+        (Err(helper_error), Err(pipe_error)) => Err(PlatformError::new(
+            ErrorCode::Fatal,
+            format!("{helper_error}; {pipe_error}"),
+        )),
+    }
 }
 
 fn close_control_pipe(control: &mut LocalControlClient) -> PlatformResult<()> {
