@@ -1,6 +1,6 @@
 # Codex 原生 scheduled tasks（automations）操作手册
 
-> 状态：Active　版本：**1.24**　日期：**2026-12-09**　变更历史见 §9
+> 状态：Active　版本：**1.25**　日期：**2026-12-28**　变更历史见 §9
 > 上位：**ADR-0029**（自动化的投递机制改回 Codex 官方 scheduled tasks，Supersedes ADR-0018 的「Windows 任务计划程序 + `codex exec`」方案）、`docs/automation-charter.md` §11
 > **用途**：把「Codex 桌面应用的 scheduled tasks / automations 怎么建、怎么改、怎么删、怎么跑、怎么暂停、怎么停」写成可以照着做的操作手册，并且**逐条标明证据强度** —— 哪些是官方写明的、哪些是本机实测的、哪些其实谁都不知道。
 > **适用范围**：本机（Windows + Codex 桌面应用 + 第三方 Responses 兼容端点）。**不覆盖** ChatGPT Work 云端任务；**不覆盖** `codex exec` CLI 路径（那是 ADR-0018 的旧方案，只在 §1 门禁不通过时作为回落手段出现）。
@@ -341,6 +341,8 @@ Get-ChildItem -Force -Recurse "$env:USERPROFILE\.codex\automations"
 > **建后硬核对（2026-09-28 复发修复）**：automation 创建成功后，不得直接等触发。必须立刻读取 `~/.codex/automations/<id>/automation.toml`，逐项确认 prompt 已包含上列固定块：
 > ① `.automation.lock` 的获取、跳过 / 陈旧接管与释放；② 运行日归属规则（00:00~07:59 归前一天、08:00~23:59 归当日）；③ `git fetch` 后运行 `xtask automation-rounds --run-date <运行日>`，由工具从固定 main 快照计算 `next_round` 与 `N_auto`；禁止再用 `git ls-tree` 手工计数。以 `N_auto`（自每日 08:00、最新人类 prompt 水位、历史 human round 的最晚边界以来 automation 轮次数）判断 `N_auto > N`（现行 5）时只补报告不写代码；命令 FAILED 时先修正缺失机制字段，不能手数兜底；④ 轮次文件禁止覆盖；⑤ 阶段报告触发条件；⑥ 先落地、再自删（round 或 skipped 留痕都必须有 PR/merge evidence）；⑦ 仓库外持久日志路径与事件清单。
 > **任一项缺失 → 立刻 `mode = "update"` 修正，或删除后重建；不得保留一个缺少固定块的 `ACTIVE` automation。** 反例（2026-09-27 运行日）：round-1 有轮次产物，round-2 / round-3 的 prompt 没带固定块，结果两轮都完成了产品工作却没有轮次记录；2026-09-28 已按 ADR-0054 的留痕原则 docs-only 回填。以后“建完就核对”是唯一可靠的收口点。
+
+> **`docs/automations/` 直属文件白名单（2026-12-28）**：`xtask automation-rounds` 对运行日快照中的直属文件 fail-closed，只接受 `<YYYY-MM-DD>-round-<N>.md`、`<YYYY-MM-DD>-report.md`、`<YYYY-MM-DD>-report-run1415.md`、`<YYYY-MM-DD>-skipped.md`、固定手册/验收文件与两条历史例外。人工收口/审计报告必须放在 `docs/audits/`（例如 `2026-12-28-holiday-automation-chain-closeout.md`），不得以 `-closeout.md` 等其他名称写入 `docs/automations/`；否则整个 `automation-rounds` 命令会拒绝运行。
 
 > **人类会话自动 reset（2026-10-29，supersedes 2026-10-26 手工留痕口径；ADR-0099）**：
 > reset 取三个边界的最晚值：① 本地每日 08:00 对应的新运行日 `round 0`；② 项目级
@@ -713,6 +715,7 @@ heartbeat 约定 18:04:23 → 实际 **18:04:24（约 +1 s）**。→ 计划时�
 
 | 版本 | 日期 | 变更 | 依据 |
 |---|---|---|---|
+| 1.25 | 2026-12-28 | **补充 `docs/automations/` 直属文件白名单与 closeout 审计落点**：明确仅轮次/报告/skipped/固定文件合法，人工 closeout 审计必须落 `docs/audits/`，不得放宽 fail-closed 校验；版本 1.24 → 1.25 | TASK-479：PR #1205 的 holiday closeout 落在 `docs/automations/` 导致 `automation-rounds --run-date 2026-12-28` 报 unexpected file；迁移到 `docs/audits/` 并恢复被 PR #1206 冲突覆盖的 LEDGER 记录 |
 | 1.24 | 2026-12-09 | 新增 §4.1.e：创建 automation 前读取当前人类 thread 的 `model` 原值，显式传给 `automation_update`，建后逐字核对；禁止默认/配置/历史/猜测，失败即 fail-closed | 人类 2026-12-09 明确要求；ADR-0119 / TASK-448 |
 | 1.23 | 2026-11-27 | **round 文件交付硬门禁 + 五槽间隔建议**：创建 automation 时必须把 `round_file / round_pr / round_merge / round_main_ci` 与“未落地 round 禁止自删”写进 prompt；建后逐字核对 `automation.toml`。根据近期十个槽位的 169.8 分钟最大 runtime 与 202.7 分钟最大 planned-to-final，建议五槽默认间隔改为 3h30，并给出 `17:15 / 20:45 / 00:15 / 03:45 / 07:15` 示例；不改变 ADR-0046 的 2h 下限 | 2026-11-26 五个槽位业务完成但 round 文件全部缺失；2026-11-25 22:00 与 2026-11-27 00:30 等槽位已出现 2.5h 间隔重叠；TASK-416 |
 | 1.0 | 2026-09-18 | 初稿：证据分级图例与术语对齐、GATE-0 端点兼容性门禁、两类任务对照、八类操作的逐条做法（建立 cron / 建立 heartbeat / 修改 / 删除 / 立即运行 / 暂停 / 恢复与归档 / 查看）、磁盘形态与「不许手改」纪律、章程 14 条映射（4 ✅ / 6 ⚠ / 4 ❌）、14 条风险、验证清单 P1–P5 与 D1–D8 | ADR-0029；官方文档副本 `cx_automations.md`（2026-09-18 抓取）；ADR-0018 及其 2026-09-17 探针实测；`docs/overnight-automation-charter.md` §11（v1.3）；本轮 `codex --help` 与 `~/.codex/automations/` 目录实测；`docs/memory/facts.md`、`pitfalls.md`、`rejected.md` 的 2026-09-16 / 09-17 条目 |
