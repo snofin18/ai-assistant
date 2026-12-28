@@ -1,6 +1,6 @@
 # TASK-479 Automation closeout document relocation
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：2　子阶段：Stage 2 automation evidence guard　批次：evidence guard
 - 依赖：ADR-0054、TASK-379；PR #1205/#1206/#1207
 
@@ -79,7 +79,7 @@ cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28
 - [x] 被 PR #1206 覆盖的 holiday closeout 证据已通过追加式 LEDGER 更正行恢复。
 - [x] automation operations 已固化直属目录白名单与 closeout 审计落点。
 - [x] 定向测试、fmt、治理门禁与 `git diff --check` 全绿。
-- [ ] implementation PR/CI/merge、post-merge main CI 与合并后 `automation-rounds` 复验完成。
+- [x] implementation PR/CI/merge、post-merge main CI 与合并后 `automation-rounds` 复验完成。
 
 <!-- 分隔线以下由 Implementer 填写；正文区只读，状态行按 ADR-0083 更新。 -->
 
@@ -118,7 +118,11 @@ cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28
 - `cargo run -q -p xtask -- refscan` → `scanned=1598 errors=0 warnings=0 PASSED`。
 - `cargo run -q -p xtask -- check-ledger` → `plan_date=2026-12-28`、`ledger_last_date=2026-12-28`、`0 error(s), 0 warning(s) PASSED`。
 - `git diff --check` → exit 0。
-- 合并前 `automation-rounds` 仍读取 `origin/main`，因此会在合并后执行最终复验。
+- 合并后 `cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28` →
+  `run_date=2026-12-28`、`existing_rounds_for_run_date=0`、`next_round=1`、
+  `latest_human=daily:2026-12-28`、`reset_source=daily-0800`、`session_source=human`、
+  `n_auto=0`、`missing_after_latest_human=0`、`missing_before_latest_human=68`、
+  `verdict=PASSED`。
 
 ### 4. DoD 核对
 
@@ -126,7 +130,8 @@ cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28
 - [x] PR #1205 holiday closeout 台账证据已追加恢复，历史行未改写。
 - [x] automation operations 已记录直属文件白名单与 `docs/audits/` 落点，版本升至 1.25。
 - [x] xtask `automation_rounds` 单测、fmt、五项治理门禁、check-ledger 与 diff check 全绿。
-- [ ] 待合并后回填 implementation PR/CI/merge、post-merge main CI 与实际 `automation-rounds` 结果。
+- [x] implementation PR #1208 已合并为 `1286e7e7b6827649b78afc4c400b6d1601e345b2`；
+      main CI `52241088196` success；合并后 `automation-rounds` 复验 PASSED。
 
 ### 5. 偏差
 
@@ -147,8 +152,8 @@ cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28
 
 ### 7. 遗留问题
 
-- implementation PR 合并前，本地 `automation-rounds` 仍读取 `origin/main` 并会复现旧错误；
-  合并后必须实跑确认恢复。
+- 本卡缺陷已收口。下一步仍是当前 wired runtime 的真实 Excel/COM crash/hang 验收 harness
+  与人类在场执行（待派单）；production `tools.json`/ToolBus/rollback recipe/assembly 保持关闭。
 
 ### 8. 新增长期记忆
 
@@ -159,3 +164,24 @@ cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28
 1. `docs/automations/` 下是否只移除了非法 closeout 文件，未放宽任何白名单。
 2. LEDGER 恢复行是否只追加、保留了原 holiday closeout 审计事实且未改写历史。
 3. 合并后 `automation-rounds --run-date 2026-12-28` 是否真正返回 PASSED。
+
+### 10. Done evidence（2026-12-28）
+
+- 实现 PR：[#1208](https://github.com/snofin18/ai-assistant/pull/1208)，head
+  `dc08b16f31181e212993a15a210d0d0048a4a598`；merge
+  `1286e7e7b6827649b78afc4c400b6d1601e345b2`（`2026-12-28T06:38:42Z`，base `main`）。
+- PR CI：22/22 上下文完成（21 success + 1 skipped commitlint，0 failed，0 pending）：
+  push run `52234515040` success；pull_request run `52234547490` success。
+- pull_request macOS job 前两次均为空 runner `CANCELLED`（`steps=0`）；按单 job 重跑，
+  第 3 次拿到 runner 后成功，未改代码或门禁。
+- post-merge main CI：run `52241088196` completed/success（10 success + 1 skipped，0 failed，
+  0 pending，11 jobs），head 为 merge commit `1286e7e7...`。
+- 合并后实跑 `cargo run -q -p xtask -- automation-rounds --run-date 2026-12-28`：
+  `verdict=PASSED`、`missing_after_latest_human=0`；旧路径不存在，新审计路径存在。
+- Done evidence 回填分支：`codex/task-479-done-evidence`；回填树本地门禁：
+  `cargo test -q -p xtask automation_rounds` 25 passed；`cargo fmt --all --check` exit 0；
+  `hygiene` 643/0E/342W；`check-comments` 643/0E/80W；`card-check` 382/0E/837W；
+  `docscan` 909/0E/183W；`refscan` 1598/0E/0W；`check-ledger` 0E/0W；
+  `git diff --check` exit 0。
+- 本次回填只同步本卡状态/证据、Stage 2、PLAN、README 与 LEDGER；不改实现、依赖、
+  schema、公共 API、ToolBus、`tools.json`、rollback recipe 或 production surface。
