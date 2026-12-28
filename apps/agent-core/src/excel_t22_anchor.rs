@@ -111,7 +111,6 @@ struct AnchorRecord {
 pub struct AnchorPrecheck {
     pub handle: ExcelT22AnchorHandle,
     pub pre_file_digest: ContentDigest,
-    pub pre_fingerprint: Fingerprint,
 }
 
 #[derive(Debug)]
@@ -198,7 +197,6 @@ impl AnchorStore {
         Ok(AnchorPrecheck {
             handle: ExcelT22AnchorHandle(**handle),
             pre_file_digest: record.pre_file_digest.clone(),
-            pre_fingerprint: record.anchor.pre_fingerprint().clone(),
         })
     }
 

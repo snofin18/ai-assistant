@@ -353,11 +353,7 @@ where
                 return Err(failure);
             }
         };
-        if binding.pre_file_digest != precheck.pre_file_digest
-            || !binding
-                .workbook_fingerprint_before
-                .eq(&precheck.pre_fingerprint)
-        {
+        if binding.pre_file_digest != precheck.pre_file_digest {
             return Err(self.handle_pre_digest_mismatch(
                 call,
                 &request.token,
