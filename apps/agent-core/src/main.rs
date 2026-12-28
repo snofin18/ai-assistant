@@ -9,6 +9,8 @@ mod browser_runtime;
 #[cfg(windows)]
 mod browser_task_runtime;
 #[cfg(windows)]
+mod excel_t22_runtime;
+#[cfg(windows)]
 mod excel_t22_windows;
 #[cfg(windows)]
 pub use excel_t22_windows::WindowsExcelT22CompositionRoot;
@@ -193,6 +195,9 @@ async fn main() -> ExitCode {
             }
         };
     }
+    if let Some(code) = run_excel_t22_cli(&arguments).await {
+        return code;
+    }
     if let Some(code) = run_browser_cli(&arguments).await {
         return code;
     }
@@ -209,9 +214,32 @@ async fn main() -> ExitCode {
          [--approve-step <plan-step-id>]... \
          --browser edge|chrome --browser-executable <path> --browser-profile-root <absolute-path> \
          [--browser-profile-id <id>] [--browser-adapter-root <path>] \
-         [--browser-session-timeout-ms <100..300000>]]",
+         [--browser-session-timeout-ms <100..300000>] | --excel-t22-runtime-check \
+         --helper-executable <path> --host-image <path> \
+         --journal-root <absolute-path> --shadow-root <absolute-path> \
+         --timeout-ms <100..30000>]",
     );
     ExitCode::from(2)
+}
+
+#[cfg(windows)]
+async fn run_excel_t22_cli(arguments: &[String]) -> Option<ExitCode> {
+    match arguments.first().map(String::as_str) {
+        Some("--excel-t22-runtime-check") => Some(excel_t22_runtime::run_cli(arguments).await),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+async fn run_excel_t22_cli(arguments: &[String]) -> Option<ExitCode> {
+    std::future::ready(()).await;
+    match arguments.first().map(String::as_str) {
+        Some("--excel-t22-runtime-check") => {
+            let _ = report_error("Excel T2.2 runtime is supported only on Windows");
+            Some(ExitCode::from(2))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(windows)]
