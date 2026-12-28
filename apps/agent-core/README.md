@@ -79,6 +79,13 @@ TASK-029 的 binary-layer Host 装配库。
   PID/路径的原始 supervisor 文本。二进制根只导出
   `WindowsExcelT22CompositionRoot` 构造 facade；不注册 ToolBus、不修改 functional
   assembly。
+- TASK-478 在 Windows binary-private 模块提供 `WindowsExcelT22WiredRuntime`：从显式
+  `ExcelSaveHelperConfig` 先构造 `WindowsRecoveryProvider`，再组合 concrete helper
+  port/token source 与 `ExcelT22WritableHandlers`；startup/task-end/shutdown 使用同一
+  journal root、timeout 与 canonical 十进制 helper journal id，任一 recovery error
+  或非 clean receipt 都持续阻塞后续 open/write/task-end。新增
+  `--excel-t22-runtime-check` 做不启动 helper/Excel/COM 的真实二进制装配自检且不回显
+  私有参数；不注册 ToolBus、不开放 production surface。
 
 ## 边界
 
@@ -162,9 +169,13 @@ TASK-029 的 binary-layer Host 装配库。
 - TASK-477 Done 已在 Windows binary composition root 提供私有 `excel_t22_windows`
   concrete helper-port adapter、OS CSPRNG token source 与
   `ExcelSaveHelperClient::terminate`；PR #1194 / merge `561a1027` / main CI
-  `51541624119` success。functional assembly 显式注入、当前 wired
-  runtime 真实 Excel/COM 验收、T2.1
-  production elevation、ToolBus、`tools.json`、rollback recipe、assembly 仍保持关闭。
+  `51541624119` success。
+- TASK-478 Review 已把 concrete helper port/token source、`ExcelT22WritableHandlers` 与
+  `WindowsRecoveryProvider` 组合为 binary-private wired runtime，startup/shutdown 和
+  task-end 恢复失败均单调阻塞后续工作，并提供无 Excel runtime-check；独立 review
+  首轮 1 P1 + 1 P2 + 1 P3 已修复并复核 No findings；当前 wired runtime 真实
+  Excel/COM crash/hang 验收、T2.1 production elevation、ToolBus、`tools.json`、
+  rollback recipe、assembly 仍保持关闭。
 
 ## 相关文档
 
