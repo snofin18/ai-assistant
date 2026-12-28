@@ -170,12 +170,13 @@ TASK-029 的 binary-layer Host 装配库。
   concrete helper-port adapter、OS CSPRNG token source 与
   `ExcelSaveHelperClient::terminate`；PR #1194 / merge `561a1027` / main CI
   `51541624119` success。
-- TASK-478 Review 已把 concrete helper port/token source、`ExcelT22WritableHandlers` 与
+- TASK-478 Done 已把 concrete helper port/token source、`ExcelT22WritableHandlers` 与
   `WindowsRecoveryProvider` 组合为 binary-private wired runtime，startup/shutdown 和
   task-end 恢复失败均单调阻塞后续工作，并提供无 Excel runtime-check；独立 review
-  首轮 1 P1 + 1 P2 + 1 P3 已修复并复核 No findings；当前 wired runtime 真实
-  Excel/COM crash/hang 验收、T2.1 production elevation、ToolBus、`tools.json`、
-  rollback recipe、assembly 仍保持关闭。
+  首轮 1 P1 + 1 P2 + 1 P3 已修复并复核 No findings；PR #1206 checks 22/22 completed
+  （21 success + 1 skipped，0 failed）/ merge `0c0d0c0` / main CI `52225065109`
+  attempt 1 success。当前 wired runtime 真实 Excel/COM crash/hang 验收、T2.1
+  production elevation、ToolBus、`tools.json`、rollback recipe、assembly 仍保持关闭。
 
 ## 相关文档
 

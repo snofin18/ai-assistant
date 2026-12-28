@@ -1,6 +1,6 @@
 # TASK-478 Excel T2.2 Windows wired composition root
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / Windows wired composition root
 - 依赖：ADR-0121 Accepted；TASK-473 / TASK-474 / TASK-475 / TASK-476 / TASK-477 Done
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -111,7 +111,7 @@ production `tools.json`/ToolBus/rollback recipe/assembly 保持关闭。
       fail-closed，真实二进制 integration 测试通过。
 - [x] 定向、crate 回归、no-run、fmt/clippy、arch、治理门禁与 `git diff --check` 全绿。
 - [x] 独立 review 首轮 1 P1 + 1 P2 + 1 P3 全部修复，复核 No findings（P0-P3）。
-- [ ] implementation PR/CI/merge/main CI 与 Done evidence 回填完成。
+- [x] implementation PR/CI/merge/main CI 与 Done evidence 回填完成。
 
 ---
 
@@ -182,7 +182,7 @@ production `tools.json`/ToolBus/rollback recipe/assembly 保持关闭。
       integration 证明全程不启动 helper/Excel/COM。
 - [x] 定向、crate lib/no-run、fmt/clippy、arch、平台 save_helper 回归与治理门禁全绿。
 - [x] 独立 review 首轮 1 P1 + 1 P2 + 1 P3 全部修复并复核 No findings（P0-P3）。
-- [ ] implementation PR/CI/merge 与 Done evidence backfill 待完成。
+- [x] implementation PR/CI/merge 与 Done evidence backfill 完成。
 
 ### 5. 偏差
 
@@ -220,7 +220,7 @@ production `tools.json`/ToolBus/rollback recipe/assembly 保持关闭。
 - T2.1 four read Tool production elevation、T2.2 ToolBus registration、`tools.json`、
   rollback recipe 与 production assembly 仍保持关闭。
 - 独立 review 已完成并确认 No findings（P0-P3）；implementation PR/CI/merge 与
-  Done evidence 回填待执行。
+  Done evidence 已收口，见 §10。
 
 ### 8. 新增长期记忆
 
@@ -234,3 +234,30 @@ production `tools.json`/ToolBus/rollback recipe/assembly 保持关闭。
    startup/shutdown/request id 是否满足 provider 的 canonical 校验。
 3. runtime-check 是否可能间接触发 helper/Excel/COM，或把私有路径/PID/identity 写入
    输出；当前实现仅输出 recovery 计数和 `task_end=clean`。
+
+### 10. Done evidence（2026-12-28）
+
+- 实现 PR：[#1206](https://github.com/snofin18/ai-assistant/pull/1206)，head
+  `c16c66e0bb14a9b84e437b8a4cb44f71be196ec4`；push run `52216506948` attempt 3
+  success（10 success + 1 skipped commitlint，0 failed），pull_request run
+  `52216544723` attempt 4 success（11 success + 0 skipped，0 failed），合计
+  22 个上下文完成（21 success + 1 skipped，0 failed）。
+- 首轮 push Windows `check` 出现已知冷启动 flake
+  `excel_save_helper_binary` 三例 `helper binary identity did not become available`，
+  该 job 重跑后全过；两个 run 的 macOS job 均因空 runner
+  `runnerName=null` / `steps=[]` 被取消，按 job 重跑后均 SUCCESS。
+- 独立 review：首轮 1 P1 + 1 P2 + 1 P3，全部修复后复核
+  No findings（P0-P3）。
+- Merge：`0c0d0c02439e48e05dd55c7bbb29928e2421d6f1`
+  （`2026-12-28T04:33:52Z`）。
+- Post-merge main CI：run `52225065109` attempt 1 success
+  （10 success + 1 skipped commitlint，0 failed）。
+- Done evidence 回填分支：`codex/task-478-done-evidence`，仅同步本卡、
+  `apps/agent-core/README.md`、`plans/stage-2-excel.md`、`PLAN.md`、`README.md`
+  与 `LEDGER.md`，不改实现、依赖、契约或 production surface。
+- 回填树本地门禁：`cargo fmt --all --check`；wired runtime 7 passed；真实二进制
+  integration 2 passed；agent-core lib 243 passed / 1 ignored；no-run；clippy
+  `-D warnings`（exit 0，仅既有 `unknown_lints`）；arch；platform `save_helper`
+  220 passed；hygiene 643/0E/342W；check-comments 643/0E/80W；card-check
+  0E/828W；docscan 0E/183W；refscan 0E/0W；check-ledger 0E/0W；`git diff --check`
+  全通过。
