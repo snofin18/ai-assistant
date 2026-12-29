@@ -11,6 +11,9 @@ use assistant_platform_api::{PlatformError, PlatformResult};
 
 use super::*;
 
+#[path = "excel_t21_acceptance_tests.rs"]
+mod excel_t21_acceptance;
+
 const FINGERPRINT: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -772,6 +775,75 @@ fn test_excel_t21_platform_runtime_mapping_is_total() {
             end_column: 1,
         }
     ));
+}
+
+#[test]
+fn test_excel_t21_platform_runtime_offsets_relative_range_cells() -> TestResult {
+    assert_eq!(absolute_range_cell(2, 2, 1, 1, 2, 2)?, (2, 2));
+    assert_eq!(absolute_range_cell(2, 2, 2, 2, 2, 2)?, (3, 3));
+    assert_eq!(
+        absolute_range_cell(2, 2, 0, 1, 2, 2)
+            .err()
+            .ok_or("relative row zero unexpectedly passed")?
+            .code(),
+        ErrorCode::ToolInvalidArgs
+    );
+    assert_eq!(
+        absolute_range_cell(2, 2, 1, 3, 2, 2)
+            .err()
+            .ok_or("relative column outside range unexpectedly passed")?
+            .code(),
+        ErrorCode::ToolInvalidArgs
+    );
+
+    let cells = vec![
+        RuntimeCell {
+            row: 2,
+            column: 2,
+            value_type: CellValueType::Number,
+            value_text: "1".to_owned(),
+        },
+        RuntimeCell {
+            row: 2,
+            column: 3,
+            value_type: CellValueType::Number,
+            value_text: "2".to_owned(),
+        },
+        RuntimeCell {
+            row: 3,
+            column: 2,
+            value_type: CellValueType::Number,
+            value_text: "3".to_owned(),
+        },
+        RuntimeCell {
+            row: 3,
+            column: 3,
+            value_type: CellValueType::Number,
+            value_text: "4".to_owned(),
+        },
+    ];
+    let mut snapshot = RangeSnapshot {
+        address: "Sheet1!$B$2:$C$3".to_owned(),
+        rows: 2,
+        columns: 2,
+        cells,
+    };
+    let selector = RangeSelector::NamedRange("SalesData".to_owned());
+    validate_range_shape(&snapshot, &selector)?;
+    let first_cell = snapshot
+        .cells
+        .first_mut()
+        .ok_or("range snapshot unexpectedly had no cells")?;
+    first_cell.row = 1;
+    first_cell.column = 1;
+    assert_eq!(
+        validate_range_shape(&snapshot, &selector)
+            .err()
+            .ok_or("relative cell coordinates unexpectedly passed")?
+            .code(),
+        ErrorCode::ToolInvalidArgs
+    );
+    Ok(())
 }
 
 #[test]

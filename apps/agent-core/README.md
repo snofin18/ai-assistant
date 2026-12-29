@@ -177,13 +177,17 @@ TASK-029 的 binary-layer Host 装配库。
   （21 success + 1 skipped，0 failed）/ merge `0c0d0c0` / main CI `52225065109`
   attempt 1 success。当前 wired runtime 真实 Excel/COM crash/hang 验收、T2.1
   production elevation、ToolBus、`tools.json`、rollback recipe、assembly 仍保持关闭。
-- TASK-480 Review：为当前 wired runtime 增加仓库内、默认 ignored 的真实 Excel/COM
+- TASK-480 Done：为当前 wired runtime 增加仓库内、默认 ignored 的真实 Excel/COM
   crash/hang 验收模块，并修复验收暴露的两处真实缺陷：`capture_l1_anchor` 私有接线与
   helper `workbook_fingerprint` 文件摘要域误比较；同时修正 abort 路径先关 pipe/有界
   等待 helper 自清理再兜底终止，避免 Open timeout 留下 Excel 孤儿。已真实通过
-  `finalize_saved`、`rollback`、`close_timeout`、`quit_timeout`、`open_timeout`、
-  `host_kill_saved`；`helper_kill_saved` 与 `rollback_failure_incident` 因人类在场
-  验收暂停，留待下一人类会话执行，卡状态保持 Review，不冒充 Done。
+  `finalize_saved`、`rollback` 及 timeout/kill/incident 共 8 个场景，最终
+  `EXCEL.EXE=0`/helper=0；PR #1211 merge `22a1807f`、main CI `52428076941`
+  success，Done evidence 由 PR #1212 回填。
+- TASK-481 Review：新增默认 ignored 的 T2.1 四只读 Tool 真实 Excel/COM 收敛验收，
+  单次 1/1 与 10/10 均通过并保留仓库外证据；同时修复真实运行暴露的相对/绝对 cell
+  坐标映射缺陷并补回归测试。`excel_t21` 仍保持 `#[cfg(test)]`，production elevation
+  与 `tools.json`/ToolBus/assembly 仍关闭。
 
 ## 相关文档
 
