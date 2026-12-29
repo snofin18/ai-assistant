@@ -328,7 +328,7 @@ impl OwnedGuest {
         let Some(child) = self.child.as_mut() else {
             return Err(test_error("guest child is not owned"));
         };
-        let _closed = child.stdin.take();
+        drop(child.stdin.take());
         let status = wait_child_exit(child, timeout)?;
         self.child = None;
         Ok(status)
