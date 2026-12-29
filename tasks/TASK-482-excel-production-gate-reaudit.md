@@ -1,6 +1,6 @@
 # TASK-482 Excel production gate readiness re-audit
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel production gate / read-only readiness re-audit
 - 依赖：TASK-470 / TASK-472 / TASK-473 / TASK-480 / TASK-481 Done；ADR-0113 / ADR-0118 / ADR-0120 / ADR-0121 Accepted
 
@@ -112,6 +112,8 @@ NO-GO 结论；治理门禁 PASSED；产品/测试/契约/依赖零改动。
   当前状态块、`README.md` 状态行与最近进展，以及 `LEDGER.md` Review 行。
 - 未修改产品代码、测试、依赖、`Cargo.toml`/`Cargo.lock`、schema、公共 API、
   ADR/spec、Adapter JSON、`tools.json`、rollback recipe、ToolBus 或 assembly。
+- 独立 Done evidence 回填只更新本卡状态/记录、审计 closeout、Stage 2、PLAN、
+  README 与 `LEDGER.md`，不改实现范围。
 
 ### 3. 验收输出摘要
 
@@ -141,6 +143,12 @@ NO-GO 结论；治理门禁 PASSED；产品/测试/契约/依赖零改动。
   385/0E/864W PASSED；`docscan` 915/0E/183W PASSED；`refscan`
   1608/0E/0W PASSED；`check-ledger` 0E/0W PASSED；`check-comments`
   647/0E/80W PASSED；`git diff --check` PASSED。
+- 实现 PR [#1216](https://github.com/snofin18/ai-assistant/pull/1216)：base `main`，
+  head `b38f92c48b85282423187b8bb5f987484f7030db`，checks 22/22 completed
+  （21 success + 1 skipped，0 failed），`MERGEABLE`、`mergeStateStatus=CLEAN`；
+  merge `2b85a042663aa633403c39875bb249cc49cbcd83` at
+  `2026-12-29T07:26:20Z`；post-merge `main` CI run `52472765113` completed
+  success（10 success + 1 skipped，0 failed）。
 
 ### 4. DoD 核对
 
@@ -152,15 +160,16 @@ NO-GO 结论；治理门禁 PASSED；产品/测试/契约/依赖零改动。
       rollback recipe 仍为空，production CLI 仍使用无 recovery 装配入口。
 - [x] 输出按优先级排序的后续卡建议，并保持当前 production surface NO-GO。
 - [x] 仅同步 TASK-482 卡、审计文档、Stage 2、PLAN、README、LEDGER。
-- [ ] 实现 PR/CI/merge/post-merge main CI 与独立 Done evidence 尚未完成；当前为
-      Review 实现 PR 阶段。
+- [x] 实现 PR #1216 CI/merge/post-merge main CI 已完成；本独立 Done evidence PR
+      完成最终文档回填。
 
 ### 5. 偏差
 
 - 无契约或 write scope 漂移。
-- 本 turn 严格 rollout 审计当前为 `powershell=57`、`bash=1`、`cmd=0`、`missing=0`、
-  `unknown=0`，即 `shell_misuse=1`；该次为只读命令误填 `shell="bash"`，已被
-  PreToolUse 重写为 PowerShell，无文件写入影响。
+- 本 turn 最终严格 rollout 审计为 `bash=2`、`cmd=0`、`missing=0`、`unknown=0`，
+  即 `shell_misuse=2`；两次均为只读命令误填 `shell="bash"`，已被 PreToolUse
+  重写为 PowerShell，无文件写入影响。Review 行记录的 interim `shell_misuse=1`
+  已由此 Done 记录（及 LEDGER 更正说明）完全覆盖。
 - 初次写入审计报告时两处 Markdown 表格中的原始 `|` 触发 `docscan` 表格列数错误；
   已转义为 `\|` 并确认 `docscan` 通过，未放宽任何门禁。
 
@@ -181,7 +190,8 @@ NO-GO 结论；治理门禁 PASSED；产品/测试/契约/依赖零改动。
   wiring，production CLI 仍走无 recovery 的 `assemble_production_host`。
 - G9 的最终 adapter pack、rollback recipe、ToolBus 注册、production smoke 与独立
   review 均必须等待前序 gate 完成后另开卡；当前保持关闭。
-- 实现 PR、CI、merge、post-merge main CI 与独立 Done evidence 待完成。
+- 实现 PR #1216、22/22 checks、merge 与 post-merge main CI 均已完成；本独立
+  Done evidence PR 负责把本卡收口为 Done，production surface 继续关闭。
 
 ### 8. 新增长期记忆
 
