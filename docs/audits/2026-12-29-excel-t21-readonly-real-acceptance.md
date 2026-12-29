@@ -1,7 +1,7 @@
 # Excel T2.1 four read Tool real COM convergence acceptance
 
 Date: 2026-12-29
-Status: **Review / real single and 10-cycle acceptance passed; implementation PR pending**
+Status: **Done evidence / PR #1213 merged; post-merge main CI success**
 Scope: TASK-481 human-present real Excel/COM acceptance for the private Excel T2.1
 read-only handlers and platform runtime adapter
 
@@ -122,6 +122,16 @@ They also verify:
 - `git diff --check`: PASSED
 - PR/CI/merge and post-merge main CI are recorded by the implementation PR and
   independent Done-evidence backfill.
+
+## 7. Merge Evidence
+
+- PR: [#1213](https://github.com/snofin18/ai-assistant/pull/1213)
+- head: `698b9caf98d3b4c69d536620e7f7d015f2b3f577`
+- checks: 22/22 completed (21 success + 1 skipped, 0 failed)
+- merge: `926bd835b99f4753ea3ab57417ed5e9ad94a62c3` at
+  `2026-12-29T04:20:13Z`
+- post-merge main CI: run `52447888902` completed success (10 success + 1 skipped,
+  0 failed); push-run macOS empty-runner cancellation recovered by job rerun
 
 ## 6. Boundary
 
