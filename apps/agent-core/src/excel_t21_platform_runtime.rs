@@ -521,6 +521,26 @@ fn validate_range_shape(
             "Excel range snapshot has an empty address or zero dimensions",
         ));
     }
+    let address = snapshot
+        .address
+        .rsplit_once('!')
+        .map_or(snapshot.address.as_str(), |(_, range)| range);
+    let (range_start, range_end) = super::parse_a1_range(address)?;
+    let declared_rows = range_end
+        .row
+        .checked_sub(range_start.row)
+        .and_then(|rows| rows.checked_add(1))
+        .ok_or_else(|| invalid_arguments("Excel range rows overflowed"))?;
+    let declared_columns = range_end
+        .column
+        .checked_sub(range_start.column)
+        .and_then(|columns| columns.checked_add(1))
+        .ok_or_else(|| invalid_arguments("Excel range columns overflowed"))?;
+    if declared_rows != snapshot.rows || declared_columns != snapshot.columns {
+        return Err(invalid_arguments(
+            "Excel range address dimensions differ from its declared dimensions",
+        ));
+    }
     let expected = u64::from(snapshot.rows)
         .checked_mul(u64::from(snapshot.columns))
         .ok_or_else(|| invalid_arguments("Excel range cell count overflowed"))?;
@@ -534,26 +554,21 @@ fn validate_range_shape(
         ));
     }
     if snapshot.cells.iter().any(|cell| {
-        cell.row == 0
-            || cell.column == 0
-            || cell.row > snapshot.rows
-            || cell.column > snapshot.columns
+        cell.row < range_start.row
+            || cell.column < range_start.column
+            || cell.row > range_end.row
+            || cell.column > range_end.column
     }) {
         return Err(invalid_arguments(
             "Excel range cell coordinate is outside its declared dimensions",
         ));
     }
-    if let RangeSelector::A1 { start, end, .. } = selector {
-        let address = snapshot
-            .address
-            .rsplit_once('!')
-            .map_or(snapshot.address.as_str(), |(_, range)| range);
-        let (reported_start, reported_end) = super::parse_a1_range(address)?;
-        if reported_start != *start || reported_end != *end {
-            return Err(invalid_arguments(
-                "Excel range address does not match the requested A1 bounds",
-            ));
-        }
+    if let RangeSelector::A1 { start, end, .. } = selector
+        && (range_start != *start || range_end != *end)
+    {
+        return Err(invalid_arguments(
+            "Excel range address does not match the requested A1 bounds",
+        ));
     }
     Ok(())
 }
@@ -621,7 +636,7 @@ impl ExcelPlatformRunner for ExcelComRunner {
                 "Excel runner returned a different range read mode",
             ));
         }
-        Ok(map_range_snapshot(&snapshot))
+        map_range_snapshot(&snapshot)
     }
 
     fn fingerprint(&self, workbook: &Self::Workbook) -> PlatformResult<String> {
@@ -711,22 +726,92 @@ const fn map_read_mode(mode: ReadMode) -> ExcelReadMode {
     }
 }
 
-fn map_range_snapshot(snapshot: &ExcelRangeSnapshot) -> RangeSnapshot {
-    RangeSnapshot {
-        address: snapshot.address().to_owned(),
-        rows: snapshot.rows(),
-        columns: snapshot.columns(),
-        cells: snapshot
-            .cells()
-            .iter()
-            .map(|cell| RuntimeCell {
-                row: cell.row(),
-                column: cell.column(),
+fn map_range_snapshot(snapshot: &ExcelRangeSnapshot) -> PlatformResult<RangeSnapshot> {
+    let range_address = snapshot
+        .address()
+        .rsplit_once('!')
+        .map_or_else(|| snapshot.address(), |(_, range)| range);
+    let (range_start, range_end) = super::parse_a1_range(range_address).map_err(|error| {
+        PlatformError::new(
+            error.code(),
+            format!("Excel runner returned an invalid range address: {error}"),
+        )
+    })?;
+    let declared_rows = range_end
+        .row
+        .checked_sub(range_start.row)
+        .and_then(|rows| rows.checked_add(1))
+        .ok_or_else(|| {
+            PlatformError::new(ErrorCode::ToolInvalidArgs, "Excel range rows overflowed")
+        })?;
+    let declared_columns = range_end
+        .column
+        .checked_sub(range_start.column)
+        .and_then(|columns| columns.checked_add(1))
+        .ok_or_else(|| {
+            PlatformError::new(ErrorCode::ToolInvalidArgs, "Excel range columns overflowed")
+        })?;
+    if declared_rows != snapshot.rows() || declared_columns != snapshot.columns() {
+        return Err(PlatformError::new(
+            ErrorCode::ToolInvalidArgs,
+            "Excel range address dimensions differ from the returned range",
+        ));
+    }
+    let cells = snapshot
+        .cells()
+        .iter()
+        .map(|cell| -> PlatformResult<RuntimeCell> {
+            let (row, column) = absolute_range_cell(
+                range_start.row,
+                range_start.column,
+                cell.row(),
+                cell.column(),
+                snapshot.rows(),
+                snapshot.columns(),
+            )?;
+            Ok(RuntimeCell {
+                row,
+                column,
                 value_type: map_cell_value_type(cell.value_type()),
                 value_text: cell.value_text().to_owned(),
             })
-            .collect(),
+        })
+        .collect::<PlatformResult<Vec<_>>>()?;
+    Ok(RangeSnapshot {
+        address: snapshot.address().to_owned(),
+        rows: snapshot.rows(),
+        columns: snapshot.columns(),
+        cells,
+    })
+}
+
+fn absolute_range_cell(
+    start_row: u32,
+    start_column: u32,
+    relative_row: u32,
+    relative_column: u32,
+    range_rows: u32,
+    range_columns: u32,
+) -> PlatformResult<(u32, u32)> {
+    if relative_row == 0
+        || relative_column == 0
+        || relative_row > range_rows
+        || relative_column > range_columns
+    {
+        return Err(PlatformError::new(
+            ErrorCode::ToolInvalidArgs,
+            "Excel relative range cell is outside its declared dimensions",
+        ));
     }
+    let row = start_row.checked_add(relative_row - 1).ok_or_else(|| {
+        PlatformError::new(ErrorCode::ToolInvalidArgs, "Excel cell row overflowed")
+    })?;
+    let column = start_column
+        .checked_add(relative_column - 1)
+        .ok_or_else(|| {
+            PlatformError::new(ErrorCode::ToolInvalidArgs, "Excel cell column overflowed")
+        })?;
+    Ok((row, column))
 }
 
 const fn map_cell_value_type(value_type: ExcelCellValueType) -> CellValueType {
