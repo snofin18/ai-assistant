@@ -1,7 +1,7 @@
 # Excel T2.2 wired runtime crash/hang acceptance
 
 Date: 2026-12-28 (initial), 2026-12-29 (remaining scenarios and 8/8 rerun)
-Status: **Review / 8 of 8 real scenarios passed on 2026-12-29**
+Status: **Done evidence / PR #1211 merged; post-merge main CI success**
 Baseline: `origin/main` `4c8478204376688f57eb3a475a5679f8cdd8ca0a` (TASK-479 Done evidence)
 Final-code baseline: `origin/main` `c75dffa8abbb7824c24f4581100c730549200285` (TASK-480 Review merge PR #1210)
 Scope: TASK-480 human-present real Excel/COM acceptance of the TASK-478
@@ -23,9 +23,10 @@ real scenarios passed on the final code:
 
 The consolidated `2026-12-29` final-code run executed all eight ignored tests
 serially in 43.40 seconds with `8 passed; 0 failed`, and finished with
-`EXCEL.EXE=0` and helper=0. TASK-480 remains **Review** until the implementation
-PR, CI, merge, post-merge main CI, and separate Done-evidence backfill complete.
-Production `tools.json`, ToolBus, rollback recipe, and assembly remain closed.
+`EXCEL.EXE=0` and helper=0. The implementation-fix PR #1211 merged with 22/22
+checks completed (21 success + 1 skipped, 0 failed), and post-merge main CI run
+`52428076941` succeeded (10 success + 1 skipped, 0 failed). TASK-480 is Done;
+production `tools.json`, ToolBus, rollback recipe, and assembly remain closed.
 
 ## 2. Harness
 
@@ -375,3 +376,17 @@ matching `PASS` evidence. No step required manual user intervention, so the
 
 No public API, dependency, schema, ADR/spec, ToolBus, `tools.json`, rollback
 recipe, or assembly changes are included.
+
+## 7. Merge evidence
+
+- PR: [#1211](https://github.com/snofin18/ai-assistant/pull/1211)
+- base: `main`
+- head: `54684e8f0cd0ea36b5c735c49d0a4b1a589cf574`
+- PR checks: 22/22 completed (21 success + 1 skipped, 0 failed)
+- merge: `22a1807f6e68ce33eb21075b74076ae3b3231a9d` at
+  `2026-12-29T01:48:46Z`
+- post-merge main CI: run `52428076941` completed success
+  (10 success + 1 skipped, 0 failed)
+- push-run recovery: the known cold-start `excel_save_helper_binary` identity
+  flake passed on Windows job rerun; macOS empty-runner cancellations passed on
+  job rerun without code or gate changes

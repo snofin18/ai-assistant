@@ -1,6 +1,6 @@
 # TASK-480 Excel T2.2 wired runtime real crash/hang acceptance
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / human-present wired-runtime crash acceptance
 - 依赖：ADR-0121 Accepted；TASK-468 / TASK-469 / TASK-478 / TASK-479 Done
 
@@ -178,6 +178,13 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
 - 最终代码在 `2026-12-29` 以单次串行 ignored 运行复核 8/8：`8 passed; 0 failed;
   0 ignored; finished in 43.40s`，最终 `EXCEL.EXE=0 helper=0`。证据根：
   `C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229-final`。
+- 实现修复 PR [#1211](https://github.com/snofin18/ai-assistant/pull/1211)：
+  base `main`，head `54684e8f0cd0ea36b5c735c49d0a4b1a589cf574`，
+  checks 22/22 completed（21 success + 1 skipped，0 failed），
+  `MERGEABLE`、`mergeStateStatus=CLEAN`；merge
+  `22a1807f6e68ce33eb21075b74076ae3b3231a9d` at `2026-12-29T01:48:46Z`；
+  post-merge `main` CI run `52428076941` 完成成功（10 success + 1 skipped，
+  0 failed）。
 
 ### 4. DoD 核对
 
@@ -186,12 +193,12 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
 - [x] 8 个真实场景全部通过并保留可复核证据。
 - [x] 非 ignored 测试与 clippy 通过。
 - [x] `helper_kill_saved` 与 `rollback_failure_incident` 已在人类在场会话执行通过。
-- [ ] 独立 review 与 PR/CI/merge 收口待完成。
+- [x] 实现修复 PR #1211 已通过 22/22 检查并合并，post-merge `main` CI 成功。
 
 ### 5. 偏差
 
-- 用户明确暂停人类在场验收，剩余两项真实场景没有执行，不将其写成通过；本卡保持
-  Review，不进入 Done，也不触碰 production surface。
+- 用户曾在 `2026-12-28` 暂停人类在场验收；`2026-12-29` 恢复后完成余下两项与最终
+  8/8 复核，本卡在实现修复 PR #1211 合并及 post-merge main CI 成功后进入 Done。
 - 初次 `finalize_saved` 暴露 TASK-476 的跨域 fingerprint 比较缺陷；真实 helper
   receipt 的 workbook metadata fingerprint 与 L1 file-digest fingerprint 不同域，
   已按 ADR-0121 D4 修正并保留 fail-closed 负测。
@@ -205,8 +212,8 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
 - 本轮工具调用存在 shell 元数据偏差：当前验收 turn 的严格 rollout 审计为
   `bash=19`（`shell_misuse=19`）；前一轮 TASK-479 审计复核为 `bash=4 + unknown("shell")=1`
   （应计 5，而非先前记录的 3），本轮在 LEDGER 追加更正。
-- 2026-12-29 的人类在场验收 turn 有 1 次误填 `shell="bash"`，被 PreToolUse hook
-  重写为 PowerShell；该 turn `shell_misuse=1`，未影响结果或工作树。
+- 2026-12-29 的人类在场验收与收口 turn 有 2 次误填 `shell="bash"`，均被 PreToolUse
+  hook 重写为 PowerShell；该 turn `shell_misuse=2`，未影响结果或工作树。
 
 ### 6. 更合理做法
 
@@ -218,9 +225,9 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
 
 ### 7. 遗留问题
 
-- 8/8 真实验收已全部完成；剩余工作是本批 harness 修复的 PR/CI/merge 与独立 Done
-  evidence 回填。在此之前 production `tools.json`、ToolBus、rollback recipe、
-  assembly 继续关闭。
+- 8/8 真实验收与实现修复 PR #1211 / CI / merge / post-merge main CI 均已完成；本
+  docs-only PR 独立回填 Done evidence。production `tools.json`、ToolBus、
+  rollback recipe、assembly 继续关闭，留给后续生产接线卡。
 
 ### 8. 新增长期记忆
 
@@ -232,5 +239,5 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
    孤儿与长时间阻塞，且不改变正常 shutdown 路径。
 2. `workbook_fingerprint` 跨域比较移除后，receipt binding 的 file digest、shadow
    equality、range/scalar 校验是否仍完整 fail-closed。
-3. Harness 的 guest actor 与进程身份清理是否只触碰本轮自建 helper/Excel，并在两个
-   尚未执行场景中保持同样保证。
+3. Harness 的 guest actor 与进程身份清理只触碰本轮自建 helper/Excel；
+   `helper_kill_saved` 与 `rollback_failure_incident` 均已真实执行并通过。
