@@ -184,10 +184,11 @@ TASK-029 的 binary-layer Host 装配库。
   `finalize_saved`、`rollback` 及 timeout/kill/incident 共 8 个场景，最终
   `EXCEL.EXE=0`/helper=0；PR #1211 merge `22a1807f`、main CI `52428076941`
   success，Done evidence 由 PR #1212 回填。
-- TASK-481 Review：新增默认 ignored 的 T2.1 四只读 Tool 真实 Excel/COM 收敛验收，
+- TASK-481 Done：新增默认 ignored 的 T2.1 四只读 Tool 真实 Excel/COM 收敛验收，
   单次 1/1 与 10/10 均通过并保留仓库外证据；同时修复真实运行暴露的相对/绝对 cell
   坐标映射缺陷并补回归测试。`excel_t21` 仍保持 `#[cfg(test)]`，production elevation
-  与 `tools.json`/ToolBus/assembly 仍关闭。
+  与 `tools.json`/ToolBus/assembly 仍关闭；PR #1213 merge `926bd835`、main CI
+  `52447888902` success。
 
 ## 相关文档
 

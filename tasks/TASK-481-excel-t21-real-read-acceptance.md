@@ -1,6 +1,6 @@
 # TASK-481 Excel T2.1 four read Tool real COM convergence acceptance
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.1 / human-present read-only convergence acceptance
 - 依赖：TASK-401 / TASK-402 / TASK-403 / TASK-411 / TASK-412 / TASK-413 Done；ADR-0108 / ADR-0110 / ADR-0111 / ADR-0112 Accepted
 
@@ -169,7 +169,12 @@ git diff --check
 - `hygiene`：647 files，0 errors，352 warnings，PASSED；`check-comments`：
   647/0E/80W；`card-check`：384/0E/855W；`docscan`：913/0E/183W；`refscan`：
   1606/0E/0W；`check-ledger`：0E/0W；`git diff --check`：PASSED。
-- PR/CI/merge 结果待实现 PR 产生后回填；本实现 PR 不递归记录自身 merge。
+- 实现 PR [#1213](https://github.com/snofin18/ai-assistant/pull/1213)：base `main`，
+  head `698b9caf98d3b4c69d536620e7f7d015f2b3f577`，checks 22/22 completed
+  （21 success + 1 skipped，0 failed），`MERGEABLE`、`mergeStateStatus=CLEAN`；
+  merge `926bd835b99f4753ea3ab57417ed5e9ad94a62c3` at `2026-12-29T04:20:13Z`；
+  post-merge `main` CI run `52447888902` completed success（10 success + 1 skipped，
+  0 failed）。push run 的 macOS 空 runner 取消经 job rerun 通过，未改代码或放宽门禁。
 
 ### 4. DoD 核对
 
@@ -181,7 +186,7 @@ git diff --check
 - [x] 非 ignored 专项、workspace（宿主机既有跳过项）、fmt、clippy 通过。
 - [x] 不改 production surface、`tools.json`、rollback recipe、ToolBus、assembly、
       公共 API、schema 或依赖。
-- [ ] 独立 review、PR/CI/merge/post-merge main CI 与独立 Done evidence 完整。
+- [x] 独立 review、PR/CI/merge/post-merge main CI 与独立 Done evidence 完整。
 
 ### 5. 偏差
 
@@ -189,10 +194,9 @@ git diff --check
   字段，未放宽进程零残留断言。
 - 首次真实 Excel 运行暴露 `ExcelRuntimeCell` 相对坐标被当作绝对坐标的缺陷；已修正映射
   与 shape 校验并补回归测试，未修改真实平台 runner 接口或生产工具面。
-- shell 元数据：严格 rollout 审计当前 turn 为
-  `powershell=90 / bash=3 / cmd=0 / missing=0 / unknown=0`（后续命令均为显式
-  PowerShell，不增加 bash 计数），最终 `shell_misuse=3`；三次均为只读命令并被
-  PreToolUse 重写，没有写入影响。
+- shell 元数据：实现 PR 阶段严格 rollout 审计为 `shell_misuse=3`；本轮收口 turn
+  最终严格审计见 Done evidence LEDGER 行（`shell_misuse=4`，均为只读误填并被
+  PreToolUse 重写，没有写入影响）。
 
 ### 6. 更合理做法
 
@@ -207,7 +211,9 @@ git diff --check
 - 本卡只完成真实 COM 单次与 10/10 收敛验收；`excel_t21` 仍为 `#[cfg(test)]`，
   production elevation、四 Tool 的 `tools.json`、rollback recipe、ToolBus 与 assembly
   仍由后续契约卡处理。
-- 实现 PR/CI/merge 与独立 Done evidence backfill 待完成。
+- 实现 PR #1213、CI 与 post-merge main CI 已完成；本独立 docs/evidence PR 回填 Done。
+- `excel_t21` production elevation、四 Tool `tools.json`、rollback recipe、ToolBus
+  与 assembly 仍由后续契约卡处理。
 
 ### 8. 新增长期记忆
 
