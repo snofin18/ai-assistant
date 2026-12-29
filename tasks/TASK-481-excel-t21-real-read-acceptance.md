@@ -194,9 +194,9 @@ git diff --check
   字段，未放宽进程零残留断言。
 - 首次真实 Excel 运行暴露 `ExcelRuntimeCell` 相对坐标被当作绝对坐标的缺陷；已修正映射
   与 shape 校验并补回归测试，未修改真实平台 runner 接口或生产工具面。
-- shell 元数据：实现 PR 阶段严格 rollout 审计为 `shell_misuse=3`；本轮收口 turn
-  最终严格审计见 Done evidence LEDGER 行（`shell_misuse=4`，均为只读误填并被
-  PreToolUse 重写，没有写入影响）。
+- shell 元数据：严格 rollout 审计当前 turn 为 `bash=3 / cmd=0 / missing=0 /
+  unknown=0`，最终 `shell_misuse=3`；三次均为只读误填并被 PreToolUse 重写，没有
+  写入影响。Done evidence 行中误记的 4 已由 append-only correction 行更正为 3。
 
 ### 6. 更合理做法
 
