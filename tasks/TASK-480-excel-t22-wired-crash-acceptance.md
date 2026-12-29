@@ -132,6 +132,11 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
 - 新增 `excel_t22_runtime_acceptance_tests.rs`、`excel_t22_acceptance_support.rs`、
   `excel_t22_acceptance_crash_tests.rs`，包含 8 个 ignored 场景、guest actor、
   fixture/evidence 管理、进程身份探测与 RAII 清理。
+- `OwnedGuest::close_stdin_and_wait` 立即 `drop(child.stdin.take())`，确保 guest
+  在 host-kill/helper-kill 场景收到 EOF；修复前绑定会让父进程持有写端直到 45 秒
+  超时，guest 无法及时退出。
+- `rollback_failure_incident` 在注入离线文件 drift 前，只终止已按 PID、创建时间和
+  可执行路径核验的测试自有 `EXCEL.EXE`，避免 Windows 独占锁阻止离线用户修改模拟。
 - 更新 `apps/agent-core/README.md`、`crates/platform/windows/README.md`、Stage 2、
   PLAN、README、LEDGER，并新增审计文档。
 
@@ -164,15 +169,23 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
     文件保留），shutdown timeout 后 recovery clean、`EXCEL.EXE=0 helper=0`。
   - `host_kill_saved`：通过，4 份 journal + 1 份 shadow 保留，startup recovery 返回
     non-clean 并阻塞 gate，`EXCEL.EXE=0 helper=0`。
-  - `helper_kill_saved`、`rollback_failure_incident`：未执行，按用户指令暂停。
+  - `helper_kill_saved`：修复 guest stdin 写端持有问题后通过；4 份 journal +
+    1 份 shadow 保留，startup recovery 返回 non-clean 并阻塞 gate，
+    `EXCEL.EXE=0 helper=0`。
+  - `rollback_failure_incident`：修复离线 drift 注入方式后通过；返回
+    `VerifyFailed`，4 份 journal + 1 份 shadow 保留，gate blocked，
+    drifted 文件未被覆盖，`EXCEL.EXE=0 helper=0`。
+- 最终代码在 `2026-12-29` 以单次串行 ignored 运行复核 8/8：`8 passed; 0 failed;
+  0 ignored; finished in 43.40s`，最终 `EXCEL.EXE=0 helper=0`。证据根：
+  `C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229-final`。
 
 ### 4. DoD 核对
 
 - [x] 8 个默认 ignored 验收场景与 guest actor 已落地。
 - [x] 跨域 fingerprint 误比较、`capture_l1_anchor` 接线和 open-timeout 孤儿清理缺陷已修复。
-- [x] 6 个真实场景通过并保留可复核证据。
+- [x] 8 个真实场景全部通过并保留可复核证据。
 - [x] 非 ignored 测试与 clippy 通过。
-- [ ] `helper_kill_saved` 与 `rollback_failure_incident` 待下一次人类在场会话执行。
+- [x] `helper_kill_saved` 与 `rollback_failure_incident` 已在人类在场会话执行通过。
 - [ ] 独立 review 与 PR/CI/merge 收口待完成。
 
 ### 5. 偏差
@@ -184,9 +197,16 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
   已按 ADR-0121 D4 修正并保留 fail-closed 负测。
 - 初次 `open_timeout` 暴露 helper 被立即强杀后 Excel 孤儿 PID `31060`；已核验
   `EXCEL.EXE` 路径与启动时间后仅终止该孤儿进程，并修复 abort 清理顺序后重跑通过。
+- `helper_kill_saved` 初次运行因 `let _closed = child.stdin.take()` 延长 stdin
+  写端生命周期，guest 收不到 EOF，父进程在 45 秒边界先超时；改为立即
+  `drop(child.stdin.take())` 后通过。
+- `rollback_failure_incident` 初次运行因 Excel 独占锁导致直接 `fs::write` 返回
+  `os error 32`；改为先按完整身份核验并关闭测试自有 Excel 再注入离线 drift 后通过。
 - 本轮工具调用存在 shell 元数据偏差：当前验收 turn 的严格 rollout 审计为
   `bash=19`（`shell_misuse=19`）；前一轮 TASK-479 审计复核为 `bash=4 + unknown("shell")=1`
   （应计 5，而非先前记录的 3），本轮在 LEDGER 追加更正。
+- 2026-12-29 的人类在场验收 turn 有 1 次误填 `shell="bash"`，被 PreToolUse hook
+  重写为 PowerShell；该 turn `shell_misuse=1`，未影响结果或工作树。
 
 ### 6. 更合理做法
 
@@ -198,13 +218,9 @@ cargo test -p assistant-agent-core --bin assistant-agent-core `
 
 ### 7. 遗留问题
 
-- 明天人类在场继续执行：
-  - `helper_kill_saved`（saved 状态只杀 helper，验证 Excel 收敛、saved journal/shadow
-    保留、恢复门阻塞与最终 `EXCEL.EXE=0`）；
-  - `rollback_failure_incident`（saved 后制造用户文件 drift，验证 VerifyFailed、
-    helper 终止、saved journal/shadow 保留与 gate blocked）。
-- 两项通过后再完成 8/8 验收汇总、PR/CI/merge 与 Done evidence 回填；在此之前 production
-  `tools.json`、ToolBus、rollback recipe、assembly 继续关闭。
+- 8/8 真实验收已全部完成；剩余工作是本批 harness 修复的 PR/CI/merge 与独立 Done
+  evidence 回填。在此之前 production `tools.json`、ToolBus、rollback recipe、
+  assembly 继续关闭。
 
 ### 8. 新增长期记忆
 

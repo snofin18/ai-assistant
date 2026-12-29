@@ -144,6 +144,14 @@ async fn run_rollback_failure_incident() -> TestResult {
     )?;
     let observation = open_and_save(&runtime, &call, &workspace, "rollback-failure")?;
     require_saved_state(&workspace)?;
+    // Excel keeps the open workbook locked; close only this verified harness-owned
+    // process so the test can simulate an offline user file modification.
+    let excel = support::find_single_process_identity("EXCEL.EXE")?;
+    support::terminate_identity(&excel, false, Duration::from_secs(15))?;
+    workspace.append_log(&format!(
+        "rollback_failure excel_terminated_for_file_drift pid={}",
+        excel.process_id
+    ))?;
     fs::write(&workspace.workbook, &observation.pre_bytes).map_err(|error| {
         support::test_error(format!("inject workbook drift before rollback: {error}"))
     })?;

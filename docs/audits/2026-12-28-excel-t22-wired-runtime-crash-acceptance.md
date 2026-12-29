@@ -1,15 +1,16 @@
-# Excel T2.2 wired runtime crash/hang acceptance (partial)
+# Excel T2.2 wired runtime crash/hang acceptance
 
-Date: 2026-12-28
-Status: **Review / human-present execution paused**
+Date: 2026-12-28 (initial), 2026-12-29 (remaining scenarios and 8/8 rerun)
+Status: **Review / 8 of 8 real scenarios passed on 2026-12-29**
 Baseline: `origin/main` `4c8478204376688f57eb3a475a5679f8cdd8ca0a` (TASK-479 Done evidence)
+Final-code baseline: `origin/main` `c75dffa8abbb7824c24f4581100c730549200285` (TASK-480 Review merge PR #1210)
 Scope: TASK-480 human-present real Excel/COM acceptance of the TASK-478
 `WindowsExcelT22WiredRuntime`
 
 ## 1. Result
 
-The repository-contained, default-ignored harness is implemented and six real
-scenarios have passed:
+The repository-contained, default-ignored harness is implemented and all eight
+real scenarios passed on the final code:
 
 1. `finalize_saved`
 2. `rollback`
@@ -17,15 +18,14 @@ scenarios have passed:
 4. `close_timeout`
 5. `quit_timeout`
 6. `host_kill_saved`
+7. `helper_kill_saved`
+8. `rollback_failure_incident`
 
-Two scenarios remain intentionally unexecuted because the human paused
-human-present acceptance for this session:
-
-1. `helper_kill_saved`
-2. `rollback_failure_incident`
-
-Therefore TASK-480 remains **Review**, not Done. Production `tools.json`,
-ToolBus, rollback recipe, and assembly remain closed.
+The consolidated `2026-12-29` final-code run executed all eight ignored tests
+serially in 43.40 seconds with `8 passed; 0 failed`, and finished with
+`EXCEL.EXE=0` and helper=0. TASK-480 remains **Review** until the implementation
+PR, CI, merge, post-merge main CI, and separate Done-evidence backfill complete.
+Production `tools.json`, ToolBus, rollback recipe, and assembly remain closed.
 
 ## 2. Harness
 
@@ -63,6 +63,12 @@ Evidence root:
 
 ```text
 C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261228
+```
+
+Final consolidated eight-scenario evidence root:
+
+```text
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229-final
 ```
 
 ## 3. Defects found and fixed during acceptance
@@ -128,6 +134,73 @@ Evidence for the failed first run is preserved at:
 
 ```text
 C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261228\task480-21880-1798445205837827400-open-timeout
+```
+
+### F3: helper-kill guest stdin write end held through the wait
+
+The first `helper_kill_saved` execution on `2026-12-29` failed with:
+
+```text
+child pid 2996 did not exit within 45s
+```
+
+The guest process log showed the test completed naturally at 48.64 seconds,
+exactly when the parent's 45-second wait ended, while its stdin write end was
+still held by:
+
+```rust
+let _closed = child.stdin.take();
+```
+
+The binding kept `ChildStdin` alive until `close_stdin_and_wait` returned, so
+the guest never observed EOF and the parent timed out first. The failed run
+still converged to `EXCEL.EXE=0` and helper=0 through RAII cleanup.
+
+Fix:
+
+- `OwnedGuest::close_stdin_and_wait` now executes `drop(child.stdin.take())`
+  before the bounded child wait.
+- The isolated rerun passed in 4.95 seconds with 4 retained journals, 1 retained
+  shadow, blocked recovery gate, and final `EXCEL.EXE=0` / helper=0.
+
+Preserved evidence:
+
+```text
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229\task480-6060-1798503868025418300-helper-kill-saved
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229\task480-5884-1798504126475348000-helper-kill-saved
+```
+
+### F4: drift injection while Excel held the workbook exclusively
+
+The first `rollback_failure_incident` execution on `2026-12-29` failed before
+rollback with:
+
+```text
+inject workbook drift before rollback: 另一个程序正在使用此文件，进程无法访问。 (os error 32)
+```
+
+Windows Excel keeps the open workbook exclusively locked, so an external write
+could not simulate offline user drift while Excel remained alive. The test
+harness now captures the single harness-owned `EXCEL.EXE` identity and
+terminates only that verified process before writing the drifted bytes. The
+wired runtime then runs its real pre-rollback digest check.
+
+Fix:
+
+- `rollback_failure_incident` verifies and closes only the single harness-owned
+  Excel identity before drift injection; it never uses a raw PID guess.
+- The isolated rerun passed in 3.49 seconds and returned `VerifyFailed` with the
+  reason `current workbook file digest differs from the recorded post-save
+  baseline; rollback blocked`.
+- The harness retained 4 journals and 1 shadow, the gate remained blocked, the
+  drifted workbook bytes were not overwritten, and final `EXCEL.EXE=0` /
+  helper=0.
+
+Preserved evidence:
+
+```text
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229\task480-32872-1798504144552732000-rollback-failure
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229\task480-2136-1798504331202849600-rollback-failure
 ```
 
 ## 4. Executed real scenarios
@@ -228,19 +301,55 @@ C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261228\task480-28400-179844
   blocked the gate
 - `EXCEL.EXE=0`, helper=0, source workbook unchanged
 
-## 5. Not executed in this session
+### 4.7 `helper_kill_saved` — PASS (after F3 fix)
 
-Per the latest user instruction, human-present acceptance is paused until the
-next human instruction. The following remain to be run:
+Evidence:
 
-1. `test_windows_excel_t22_wired_acceptance_helper_kill_saved`
-   - save a real workbook, kill only the helper, verify Excel convergence,
-     retain saved journal/shadow, and verify blocked recovery gate;
-2. `test_windows_excel_t22_wired_acceptance_rollback_failure_incident`
-   - save a real workbook, inject workbook file drift, invoke rollback,
-     verify `VerifyFailed`, retained journal/shadow, and blocked gate.
+```text
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229-final\task480-7452-1798504435202857800-helper-kill-saved
+```
 
-No claim is made that those two scenarios passed.
+- real `write_and_save` succeeded before the helper kill; guest, helper, and
+  Excel identities were captured first
+- only the verified helper process was terminated
+- guest Host exited successfully after stdin EOF was delivered immediately
+- retained 4 journals and 1 shadow; startup recovery returned non-clean and
+  blocked the gate
+- `EXCEL.EXE=0`, helper=0
+
+### 4.8 `rollback_failure_incident` — PASS (after F4 fix)
+
+Evidence:
+
+```text
+C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229-final\task480-7452-1798504445567243700-rollback-failure
+```
+
+- real `write_and_save` succeeded, then the verified harness-owned Excel process
+  was closed before offline file-drift injection
+- rollback returned `VerifyFailed` because the workbook digest differed from the
+  recorded post-save baseline
+- retained 4 journals and 1 shadow; recovery returned non-clean and the gate
+  remained blocked
+- drifted workbook SHA-256 stayed `81423ceb7af85a55ad86c8ee606b45d756a7f75871c427cde0e1577ffbc99654`
+- `EXCEL.EXE=0`, helper=0
+
+## 5. Final 8/8 confirmation
+
+On `2026-12-29`, the final code passed all eight ignored scenarios in one serial
+run:
+
+```text
+cargo test -p assistant-agent-core --bin assistant-agent-core \
+  excel_t22_runtime::tests::acceptance -- --ignored --nocapture --test-threads=1
+test result: ok. 8 passed; 0 failed; 0 ignored; finished in 43.40s
+post_full_acceptance_process_count=0
+```
+
+All eight scenario directories under
+`C:\Users\fexfe\AppData\Local\Temp\task480-evidence-20261229-final` contain
+matching `PASS` evidence. No step required manual user intervention, so the
+30-second human-intervention wait was not triggered.
 
 ## 6. Non-human verification
 
@@ -251,6 +360,8 @@ No claim is made that those two scenarios passed.
 - `cargo test -p assistant-platform-windows --lib save_helper`: 220 passed
 - `cargo test -p assistant-platform-windows --test excel_save_helper_client_binary`:
   4 passed
+- `cargo test -p assistant-agent-core --bin assistant-agent-core excel_t22_runtime::tests::acceptance
+  -- --ignored --nocapture --test-threads=1`: 8 passed, 0 failed, 43.40s
 - `cargo clippy -p assistant-agent-core -p assistant-platform-windows --all-targets -- -D warnings`:
   PASSED (existing `clippy::assert_is_empty` unknown-lint warning only)
 - `cargo fmt --all --check`: PASSED
@@ -259,7 +370,7 @@ No claim is made that those two scenarios passed.
 - `card-check`: 383 files, 0 errors, 846 warnings, PASSED
 - `docscan`: 911 files, 0 errors, 183 warnings, PASSED
 - `refscan`: 1603 files, 0 errors, 0 warnings, PASSED
-- `check-ledger`: PASSED (`plan_date=2026-12-28`, `ledger_last_date=2026-12-28`)
+- `check-ledger`: PASSED (`plan_date=2026-12-29`, `ledger_last_date=2026-12-29`)
 - `git diff --check`: exit 0
 
 No public API, dependency, schema, ADR/spec, ToolBus, `tools.json`, rollback
