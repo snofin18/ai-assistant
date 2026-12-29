@@ -215,3 +215,16 @@ production 已开放。
 - 任何情况下都不得用 TASK-469 direct-helper 证据、TASK-444 旧证据、
   `target/task444-harness` 或 test-only `#[path]` supervisor 冒充当前 wired runtime
   的 production gate 证据。
+
+## 9. Closeout evidence
+
+- TASK-482 实现 PR [#1216](https://github.com/snofin18/ai-assistant/pull/1216)：
+  base `main`，head `b38f92c48b85282423187b8bb5f987484f7030db`；checks
+  22/22 completed（21 success + 1 skipped，0 failed），`MERGEABLE`、
+  `mergeStateStatus=CLEAN`。
+- merge `2b85a042663aa633403c39875bb249cc49cbcd83` at
+  `2026-12-29T07:26:20Z`；post-merge `main` CI run `52472765113` completed
+  success（10 success + 1 skipped，0 failed）。
+- 复审计结论保持 **NO-GO**；本 closeout 只完成治理文档回填，不改变 G6/G7/G8/G9
+  的阻塞状态，也不授权修改 `tools.json`、rollback recipe、ToolBus、Adapter
+  JSON、production assembly 或产品代码。
