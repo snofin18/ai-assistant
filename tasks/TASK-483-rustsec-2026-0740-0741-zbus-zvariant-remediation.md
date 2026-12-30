@@ -1,6 +1,6 @@
 # TASK-483 RustSec 2026-0740/0741 zbus/zvariant remediation
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 / dependency security remediation
 - 依赖：DRIFT-AUTO-20261230-1；PR #1226；PL-115 复审期限 2026-12-31
 
@@ -132,6 +132,8 @@ lockfile 变化最小且 `Cargo.toml` 零改动；全套门禁与治理门禁 PA
 - 同步 TASK-483、Stage 2、PLAN、README 与 LEDGER；未修改 `Cargo.toml`、
   产品代码、测试、schema、公共 API、Adapter JSON、`tools.json`、rollback
   recipe、ToolBus 或 assembly。
+- 独立 Done evidence 回填同步本卡状态与执行记录、round 5、运行日报告、
+  Stage 2、PLAN、README 与 LEDGER；不改实现范围。
 
 ### 3. 验收输出摘要
 
@@ -171,6 +173,21 @@ lockfile 变化最小且 `Cargo.toml` 零改动；全套门禁与治理门禁 PA
 - `pnpm --dir apps/desktop-ui lint/typecheck/test` → lint/typecheck exit 0，
   Node 90/90，Vitest 5/5。
 - `git diff --check` → PASSED。
+- 实现 PR [#1227](https://github.com/snofin18/ai-assistant/pull/1227)：base
+  `main`，head `a942b080ec8a4b6e7cbd82ebb86b7f4601f2183f`，checks 22/22
+  completed（21 success + 1 skipped，0 failed，0 pending）；merge
+  `5aae9e4abf1a084e1a5f95c4269b0fede082ee60` at `2026-12-30T02:44:01Z`；
+  post-merge `main` CI run `52665205258` attempt 1 completed success
+  （10 success + 1 skipped `commitlint`，0 failed）。
+- 阻塞的 round 5 文档 PR [#1226](https://github.com/snofin18/ai-assistant/pull/1226)
+  在 rebase 到上述修复后的 `main` 上恢复：head
+  `1b4d98ee7aa1af4ce65d4ac9c51acc44ad377bec`；attempt 1 唯一失败是
+  `EmbarkStudios/cargo-deny-action@v2.1.1` 在 Rust 1.85.0 镜像内下载
+  `rust-docs-x86_64-unknown-linux-musl` 超时，不是 advisory 回归；attempt 2
+  completed success，11/11 checks 全部 success，`MERGEABLE`、`CLEAN`；merge
+  `bfa6b8f81eddb80a71858b9a1a4f83a04c0f1979` at `2026-12-30T03:26:48Z`；
+  post-merge `main` CI run `52670984544` attempt 1 completed success
+  （10 success + 1 skipped `commitlint`，0 failed）。
 
 ### 4. DoD 核对
 
@@ -180,10 +197,14 @@ lockfile 变化最小且 `Cargo.toml` 零改动；全套门禁与治理门禁 PA
 - [x] `Cargo.toml`、产品代码、测试、schema、公共 API 与 Adapter 零改动。
 - [x] fmt、clippy、filtered workspace tests、arch、schema/codegen/migrations、
       治理门禁、coverage、replay、desktop-ui 与 diff check 通过；full workspace
-      test 的 host-PowerShell interruption 已如实记录，hosted CI 待验。
-- [ ] TASK-483 PR/CI/merge/post-merge main CI 尚未完成。
-- [ ] PR #1226 恢复、round 5 回填与 post-merge main CI 尚未完成。
-- [ ] `.automation.lock` 释放与最后一个 automation 删除尚未完成。
+      test 的 host-PowerShell interruption 已如实记录，hosted CI 已完成并通过。
+- [x] TASK-483 PR #1227 CI、merge 与 post-merge main CI 已完成。
+- [x] PR #1226 已恢复为 11/11 全绿并合并；本独立回填 PR 完成 round 5 与
+      运行日报告的最终证据同步。
+- [ ] `.automation.lock` 释放与最后一个 automation 删除在本次独立回填 PR
+      合并及 post-merge main CI success 后按 automation closeout 执行；本 PR
+      不提前宣称该运营清理已完成，实际结果写入 automation `memory.md` 与外部
+      JSONL。
 
 ### 5. 偏差
 
@@ -201,12 +222,14 @@ lockfile 变化最小且 `Cargo.toml` 零改动；全套门禁与治理门禁 PA
 
 ### 7. 遗留问题
 
-- TASK-483 尚需提交实现分支、创建 PR、等待 CI、合并并确认 post-merge main CI。
-- 合并后需将 PR #1226 rebase 到新 main，重跑其 CI；green 后合并并完成
-  round 5 / 运行日报告的 merge hash 与 CI 回填。
-- 只有 PR #1226 的 backfill 和 post-merge main CI 全部成功后，才按 owner
-  释放 `.automation.lock`、写最后一个 automation 的 `memory.md`、删除
-  `91c79920-c391-478a-96da-4313ff86e5d3` 并复查目录消失。
+- TASK-483 实现 PR #1227 与阻塞文档 PR #1226 均已合并，post-merge main CI
+  均成功；本独立回填 PR 完成最终证据同步。
+- Stage 2 production surface 继续关闭，下一张卡仍待 Orchestrator 派单。
+- `PL-115` 中仍保留的 unmaintained 豁免需按计划在 `2026-12-31` 前复审。
+- 本次独立回填 PR 合并且 post-merge main CI success 后，按 owner 释放
+  `.automation.lock`、写 automation `memory.md`、删除
+  `91c79920-c391-478a-96da-4313ff86e5d3` 并复查目录和 `codex.db` 行消失；
+  该运营收口记录在仓库外 JSONL 与 `memory.md`，不伪造为本 PR 内已完成。
 
 ### 8. 新增长期记忆
 
