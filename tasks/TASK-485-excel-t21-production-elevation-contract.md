@@ -1,6 +1,6 @@
 # TASK-485 Excel T2.1 production elevation contract
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.1 / production elevation boundary contract
 - 依赖：TASK-481、TASK-482、TASK-484 Done；ADR-0108、ADR-0110、ADR-0111、ADR-0112、ADR-0121 Accepted
 - 本文件 = 卡片正文 + 执行记录（ADR-0031「一卡一文件」）
@@ -133,6 +133,9 @@ production Adapter/ToolBus/assembly/代码零改动。
 未修改 `crates/**`、`apps/**`、`adapters/**`、`protocol/**`、测试、依赖、
 `Cargo.toml`/`Cargo.lock` 或 production surface。
 
+- 独立 Done evidence 回填只同步本卡状态/记录、Stage 2、PLAN、README 与 LEDGER，
+  不改实现范围。
+
 ### 3. 验收输出摘要
 
 - `cargo run -q -p xtask -- adr-index`：
@@ -151,6 +154,15 @@ production Adapter/ToolBus/assembly/代码零改动。
   `0 error(s), 0 warning(s)`，PASSED。
 - `cargo fmt --all --check`：exit 0。
 - `git diff --check`：exit 0。
+- 实现 PR [#1231](https://github.com/snofin18/ai-assistant/pull/1231)：base `main`，
+  head `66b95335d8bee2ef7d736593cdb1bf7ac12648ee`，checks 22/22 completed
+  （21 success + 1 skipped，0 failed）；push run `52721262620` attempt 2 success
+  （10 success + 1 skipped `commitlint`；attempt 1 的 macOS 空 runner `steps=[]`
+  经 job-only rerun 恢复），pull_request run `52721388545` attempt 1 success
+  （11/11 success）；`mergeable=MERGEABLE`、`mergeStateStatus=CLEAN`。
+- merge：`347e43ff02420b26c19e14b4bd342877c414f2e6` at
+  `2026-12-30T09:54:49Z`；post-merge main CI `52725533198` success
+  （10 success + 1 skipped `commitlint`，0 failed）。
 
 ### 4. DoD 逐条核对
 
@@ -170,10 +182,10 @@ production Adapter/ToolBus/assembly/代码零改动。
 
 ### 5. 偏差
 
-本实现轮早期的只读调研有 6 次 `exec_command` 误填 `shell="bash"`；这些调用均因
-找不到 `rg` 或命令未执行而失败，没有写入任何文件。后续全部有效命令改用 `cmd`
-（PowerShell 通道出现零输出挂起后按主机规则回退）；最终 rollout 计数由独立 Done
-evidence backfill 记录，不在本行伪造最终值。
+本任务早期有 6 次只读 `exec_command` 误填 `shell="bash"`；这些调用均因找不到
+`rg` 或命令未执行而失败，没有写入任何文件。后续全部有效命令改用 `cmd`
+（PowerShell 通道出现零输出挂起后按主机规则回退），任务最终记录
+`shell_misuse=6`；PowerShell 通道回退单独记录，不计作 `shell="bash"` 误填。
 
 ### 6. 更合理做法
 
@@ -204,3 +216,24 @@ evidence backfill 记录，不在本行伪造最终值。
   全部 gate 到 `#[cfg(test)]`。
 - 是否接受本 elevation 仍不接入 `AdapterKind::Excel`/ToolBus/`tools.json`，并把
   ADR-0108 D8 recovery 作为后续 G8/G9 硬 gate。
+
+### 10. Done evidence（2026-12-30）
+
+- implementation PR：[#1231](https://github.com/snofin18/ai-assistant/pull/1231)，
+  checks 22/22 completed（21 success + 1 skipped，0 failed；push run
+  `52721262620` attempt 2、pull_request run `52721388545` attempt 1）。
+- merge：`347e43ff02420b26c19e14b4bd342877c414f2e6` at
+  `2026-12-30T09:54:49Z`。
+- post-merge main CI：`52725533198` success（10 success + 1 skipped `commitlint`，
+  0 failed）。
+- 合并内容：Draft ADR-0122、Draft T2.1 production elevation spec、TASK-485、ADR 登记表
+  （下一编号 0123）、Stage 2、PLAN、README、LEDGER。
+- 本地门禁：`adr-index` 111/0E/0W、`card-check` 388/0E/891W、`docscan`
+  927/0E/183W、`refscan` 1620/0E/0W、`hygiene` 647/0E/352W、
+  `check-ledger` 0E/0W、`cargo fmt --all --check` 与 `git diff --check` 全部通过。
+- 未修改产品代码、测试、依赖、`Cargo.toml`/`Cargo.lock`、schema、公共 API、
+  Adapter JSON、`tools.json`、rollback recipe、ToolBus 或 production assembly，
+  未启动真实 Excel/COM。
+- 本任务累计 6 次只读 `shell="bash"` 误用，均失败且无写入；PowerShell 零输出挂起按
+  主机规则回退 `cmd`，不计作 `shell="bash"` 误填。
+- 本小节不递归记录自己的 backfill PR。
