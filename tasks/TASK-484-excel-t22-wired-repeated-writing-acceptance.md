@@ -1,6 +1,6 @@
 # TASK-484 Excel T2.2 wired repeated and writing-state crash acceptance
 
-- 状态：**Review**
+- 状态：**Done**
 - 阶段：Stage 2 Excel T2.2 / wired-runtime repeated and writing-state crash acceptance
 - 依赖：TASK-478 / TASK-480 Done；ADR-0121 Accepted；
   `docs/spec/excel-t22-production-tool-host-client.md` §9
@@ -170,6 +170,8 @@ helper crash 均保留 journal、gate 阻塞、文件不漂移、最终 `EXCEL.E
 - 未修改 production `AdapterKind::Excel`、production CLI/assembly、ToolBus、
   `tools.json`、rollback recipe、Adapter JSON、公共 API/schema、依赖或 `Cargo.toml`/
   `Cargo.lock`。
+- 独立 Done evidence 回填只同步本卡状态/记录、审计 closeout、agent-core README、
+  Stage 2、PLAN、README 与 LEDGER，不改实现范围。
 
 ### 3. 验收输出摘要
 
@@ -209,6 +211,13 @@ helper crash 均保留 journal、gate 阻塞、文件不漂移、最终 `EXCEL.E
   `memory-counts` 10/0E/1W；`adr-index` 110/0E/0W；`check-comments` 647/0E/80W；
   `card-check` 387/0E/882W；`check-ledger` plan_date=ledger_last_date=2026-12-30
   /0E/0W；`docscan` 924/0E/183W；`refscan` 1617/0E/0W；`git diff --check` PASSED。
+- 实现 PR [#1229](https://github.com/snofin18/ai-assistant/pull/1229)：最终 head
+  `92b7ec1a55e68b10c65bbd698f3a7f84532bfd02`；pull_request run `52698115878`
+  11/11 checks success，push run `52698108386` 10 success + 1 skipped
+  (`commitlint`)，0 failed、0 pending；merge
+  `46e7ba414f85c2595b5340da1feda5440f28dc90` at `2026-12-30T07:19:16Z`；
+  post-merge main CI run `52701941136` attempt 1 completed success
+  （10 success + 1 skipped `commitlint`，0 failed）。
 
 ### 4. DoD 核对
 
@@ -218,7 +227,8 @@ helper crash 均保留 journal、gate 阻塞、文件不漂移、最终 `EXCEL.E
 - [x] 每轮及最终 `EXCEL.EXE=0`、helper=0；源 fixture 不变；失败路径保留 journal/shadow。
 - [x] 非 ignored 专项、runtime-check、fmt/clippy、workspace（宿主既定 skip-list）与治理门禁通过。
 - [x] 未修改 production surface、公共 API/schema、依赖或 Adapter JSON。
-- [ ] 独立 review、实现 PR/CI/merge、post-merge main CI 与独立 Done evidence 待后续收口。
+- [x] 独立 review、实现 PR #1229 CI/merge、post-merge main CI 已完成；本独立
+      Done evidence PR 完成最终文档回填。
 
 ### 5. 偏差
 
@@ -230,6 +240,13 @@ helper crash 均保留 journal、gate 阻塞、文件不漂移、最终 `EXCEL.E
 - 本轮有 5 次只读 `exec_command` 误填 `shell="bash"`（文件读取/搜索/状态检查失败，无写入影响），
   因此实现 turn 最终 `shell_misuse=5`。其余命令在 PowerShell 零输出挂起后按既定主机规则
   使用 `cmd`，并在记录中区分。
+- PR #1229 首个提交 `afddece` 曾因非 Windows 平台的 `unused imports` /
+  `ProcessNotFound` dead-code 告警在 Ubuntu/macOS clippy 失败；提交 `92b7ec1` 为仅
+  Windows 使用的 import/变体增加 `#[cfg(windows)]` 后，最终 head 的 Ubuntu、macOS、
+  Windows CI 全绿，未改运行逻辑或放宽 lint。
+- 独立 Done evidence turn 另有 1 次只读 `shell="bash"` 的 `gh` 查询因 WSL 中找不到
+  `gh` 失败（无写入影响）；本任务累计 `shell_misuse=6`，Review 行保留实现 turn 的
+  按 turn 计数 `5`。
 
 ### 6. 更合理做法
 
@@ -242,8 +259,8 @@ helper crash 均保留 journal、gate 阻塞、文件不漂移、最终 `EXCEL.E
 
 ### 7. 遗留问题
 
-- TASK-484 实现 PR、CI、merge 与 post-merge main CI 尚未完成；完成后需独立 Done evidence
-  PR 回填本卡与审计。
+- TASK-484 实现 PR #1229、CI、merge 与 post-merge main CI 已完成；本独立 Done evidence
+  PR 负责最终回填。
 - G7 T2.1 four read Tool production elevation、G8 production `AdapterKind::Excel`/
   helper client/recovery assembly wiring、G9 最终 adapter pack/ToolBus/rollback recipe/
   production smoke/独立 review 仍关闭。

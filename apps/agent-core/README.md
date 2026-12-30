@@ -189,12 +189,14 @@ TASK-029 的 binary-layer Host 装配库。
   坐标映射缺陷并补回归测试。`excel_t21` 仍保持 `#[cfg(test)]`，production elevation
   与 `tools.json`/ToolBus/assembly 仍关闭；PR #1213 merge `926bd835`、main CI
   `52447888902` success。
-- TASK-484 Review：为 `WindowsExcelT22WiredRuntime` 增加默认 ignored 的
+- TASK-484 Done：为 `WindowsExcelT22WiredRuntime` 增加默认 ignored 的
   `finalize_saved` 10/10、`rollback` 10/10 与 `writing` 状态 Host kill/restart、
   helper crash 入口；真实 12/12 wired-runtime 验收通过并保留仓库外证据，源 fixture
   不变、最终 `EXCEL.EXE=0`/helper=0。进程 identity 探测从 PowerShell 改为 helper
   journal family + `assistant-test-sleeper --probe`，不修改 production surface、
-  公共 API/schema、依赖或 Adapter JSON。
+  公共 API/schema、依赖或 Adapter JSON；PR #1229 checks 22/22 completed
+  （21 success + 1 skipped，0 failed）/ merge `46e7ba41` / main CI `52701941136`
+  success（10 success + 1 skipped）。
 
 ## 相关文档
 
