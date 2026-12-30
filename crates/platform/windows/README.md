@@ -372,8 +372,12 @@
   fails explicitly without a GUI, shell, network, or user input. Descendant detection
   matches only that project image; no external sleep tool or PowerShell/cmd wrapper is
   involved. Each fixture's `Drop` terminates the verified tree and waits for root and
-  descendant PIDs to disappear. This is test-only infrastructure; production watchdog,
-  recovery, public APIs, dependencies, and schemas are unchanged.
+  descendant PIDs to disappear. TASK-484 adds a bounded `--probe <pid>` mode using
+  `OpenProcess + GetProcessTimes + QueryFullProcessImageNameW` for acceptance harnesses
+  that must not depend on PowerShell; missing processes use a distinct exit code, and
+  `--terminate` still verifies the complete identity before termination. This is
+  test-only infrastructure; production watchdog, recovery, public APIs, dependencies,
+  and schemas are unchanged.
 - **Excel save-helper phase identity is part of the private v2 journal schema** (TASK-427 /
   TASK-473 / ADR-0114): `request_id` and an absolute `.xlsx` `workbook_path` are required in
   every phase. `excel_identity` may be `null` only for `starting/open`; it must be
