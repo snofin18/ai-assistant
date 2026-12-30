@@ -9,11 +9,11 @@ yanked = "deny"
 # 限期豁免（跟踪项：docs/PARKING_LOT.md PL-115）。
 #
 # RUSTSEC-2026-0370 / 0371 / 0372 是 **unmaintained（无人维护）** 公告，不是漏洞；
-# RUSTSEC-2026-0724 是同一个 Linux 钥匙串链路上的 zbus 5.19.0 advisory。整条链路为
-# assistant-secrets -> keyring 4.2.0 -> zbus-secret-service-keyring-store 1.0.1
-# -> secret-service 5.2.0 -> zbus 5.19.0。当前没有 semver-compatible fixed zbus：
-# secret-service 6.0.0 需要 zbus ^6，但 keyring 4.2.0 仍钉 store ^1。
-# 人类已于 2026-12-27 批准对 RUSTSEC-2026-0724 做限期豁免；到期后必须重新评审。
+# TASK-483 已将 zbus 5.19.0 -> 5.19.2、zvariant 5.15.0 -> 5.15.2，已修复
+# RUSTSEC-2026-0724、RUSTSEC-2026-0740、RUSTSEC-2026-0741；对应豁免已删除。
+# 当前保留的仅是同一 Linux 钥匙串链路（assistant-secrets -> keyring 4.2.0 ->
+# zbus-secret-service-keyring-store 1.0.1 -> secret-service 5.2.0）上仍未迁移的
+# unmaintained 公告豁免。
 #
 # 复审触发条件（任一命中即必须重新评估并删除对应 ignore）：
 #   (a) keyring 发布支持 zbus 6 的版本；
@@ -25,7 +25,6 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant 5.15.0 unmaintained; no upstream upgrade path because secret-service 5.2.0 still pins zbus ^5; tracked as PL-115" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.4 unmaintained; same keyring/secret-service chain and same reason; tracked as PL-115" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.15.0 unmaintained; same keyring/secret-service chain and same reason; tracked as PL-115" },
-  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.0 advisory via keyring 4.2.0 -> zbus-secret-service-keyring-store 1.0.1 -> secret-service 5.2.0 chain; no semver-compatible fixed zbus (secret-service 6.0.0 requires zbus ^6, but keyring 4.2.0 pins store ^1); time-limited waiver tracked as PL-115, re-review by 2026-12-31" },
 ]
 
 [licenses]
