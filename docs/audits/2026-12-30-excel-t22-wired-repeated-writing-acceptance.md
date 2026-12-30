@@ -176,6 +176,18 @@ Excel identity 回收，再确认 `writing` journal 保留、gate 阻塞、workb
 
 ## 7. Closeout
 
-- 实现 PR、CI、merge 与 post-merge main CI 在提交后由独立 Done evidence PR 回填。
+- 实现 PR [#1229](https://github.com/snofin18/ai-assistant/pull/1229)：最终 head
+  `92b7ec1a55e68b10c65bbd698f3a7f84532bfd02`；pull_request run `52698115878`
+  11/11 checks success，push run `52698108386` 10 success + 1 skipped
+  (`commitlint`)，0 failed、0 pending；merge
+  `46e7ba414f85c2595b5340da1feda5440f28dc90` at `2026-12-30T07:19:16Z`；
+  post-merge main CI run `52701941136` attempt 1 completed success
+  （10 success + 1 skipped `commitlint`，0 failed）。
+- 首个实现提交 `afddece` 仅因非 Windows 平台 unused import / dead-code lint 失败；
+  `92b7ec1` 用 `#[cfg(windows)]` 收敛后三平台全绿，未改运行逻辑或放宽 lint。
+- 独立 Done evidence PR 同步 TASK-484 Done、本审计 closeout、agent-core README、
+  Stage 2、PLAN、README 与 LEDGER；不递归记录自己的 merge hash。
+- 实现 turn `shell_misuse=5`，独立回填 turn 另有 1 次只读 `shell=bash` 失败，
+  本任务累计 `shell_misuse=6`；均无文件写入影响。
 - 所有真实证据均位于仓库外；仓库内仅保留 test-only harness、测试专用探针模式与
   audit/governance 记录。
