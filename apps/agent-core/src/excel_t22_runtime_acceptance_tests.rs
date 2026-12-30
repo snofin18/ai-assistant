@@ -208,8 +208,8 @@ fn cleanup_after_runtime(
     workspace.ensure_source_unchanged()
 }
 
-async fn run_finalize_saved() -> TestResult {
-    let workspace = support::AcceptanceWorkspace::prepare("finalize-saved")?;
+async fn run_finalize_saved_once(label: &str) -> TestResult<String> {
+    let workspace = support::AcceptanceWorkspace::prepare(label)?;
     support::ensure_no_acceptance_processes("before finalize_saved")?;
     let runtime = WindowsExcelT22WiredRuntime::new(workspace.config(DEFAULT_TIMEOUT_MS)?)?;
     let startup = runtime.startup_recovery().await?;
@@ -247,14 +247,33 @@ async fn run_finalize_saved() -> TestResult {
             "finalize_saved left journals or shadows after clean recovery",
         ));
     }
-    workspace.append_log(&format!(
-        "PASS finalize_saved pre={} post={} journals=0 shadows=0 EXCEL.EXE=0 helper=0",
-        observation.pre_sha256, observation.post_sha256
-    ))
+    let summary = format!(
+        "PASS label={label} evidence={} pre={} post={} journals=0 shadows=0 EXCEL.EXE=0 helper=0",
+        workspace.evidence_root.display(),
+        observation.pre_sha256,
+        observation.post_sha256
+    );
+    workspace.append_log(&summary)?;
+    Ok(summary)
 }
 
-async fn run_rollback() -> TestResult {
-    let workspace = support::AcceptanceWorkspace::prepare("rollback")?;
+async fn run_finalize_saved() -> TestResult {
+    run_finalize_saved_once("finalize-saved").await.map(|_| ())
+}
+
+async fn run_finalize_saved_ten_cycles() -> TestResult {
+    let mut summaries = Vec::new();
+    for cycle in 1..=10 {
+        let label = format!("finalize-saved-{cycle:02}");
+        summaries.push(run_finalize_saved_once(&label).await?);
+    }
+    summaries.push("PASS finalize_saved_ten_cycles cycles=10".to_owned());
+    let _summary_path = support::write_acceptance_summary("finalize-saved-10x", &summaries)?;
+    Ok(())
+}
+
+async fn run_rollback_once(label: &str) -> TestResult<String> {
+    let workspace = support::AcceptanceWorkspace::prepare(label)?;
     support::ensure_no_acceptance_processes("before rollback")?;
     let runtime = WindowsExcelT22WiredRuntime::new(workspace.config(DEFAULT_TIMEOUT_MS)?)?;
     let startup = runtime.startup_recovery().await?;
@@ -292,10 +311,29 @@ async fn run_rollback() -> TestResult {
             "rollback left journals or shadows after clean recovery",
         ));
     }
-    workspace.append_log(&format!(
-        "PASS rollback pre={} restored={} journals=0 shadows=0 EXCEL.EXE=0 helper=0",
-        observation.pre_sha256, observation.pre_sha256
-    ))
+    let summary = format!(
+        "PASS label={label} evidence={} pre={} restored={} journals=0 shadows=0 EXCEL.EXE=0 helper=0",
+        workspace.evidence_root.display(),
+        observation.pre_sha256,
+        observation.pre_sha256
+    );
+    workspace.append_log(&summary)?;
+    Ok(summary)
+}
+
+async fn run_rollback() -> TestResult {
+    run_rollback_once("rollback").await.map(|_| ())
+}
+
+async fn run_rollback_ten_cycles() -> TestResult {
+    let mut summaries = Vec::new();
+    for cycle in 1..=10 {
+        let label = format!("rollback-{cycle:02}");
+        summaries.push(run_rollback_once(&label).await?);
+    }
+    summaries.push("PASS rollback_ten_cycles cycles=10".to_owned());
+    let _summary_path = support::write_acceptance_summary("rollback-10x", &summaries)?;
+    Ok(())
 }
 
 async fn run_open_timeout() -> TestResult {
@@ -546,25 +584,34 @@ async fn verify_optional_recovery(
 async fn run_guest(config: support::GuestConfig) -> TestResult {
     let marker_path = config.marker_path.clone();
     let timeout_ms = config.timeout_ms;
+    let mode = config.mode;
     let workspace = config.into_workspace()?;
     let runtime = WindowsExcelT22WiredRuntime::new(workspace.config(timeout_ms)?)?;
     runtime.startup_recovery().await?;
     let call = WindowsExcelT22WiredCall::new("task480-guest", "session480-guest", None)?;
-    open_and_save(&runtime, &call, &workspace, "guest")?;
-    write_saved_marker(&marker_path)?;
+    match mode {
+        support::GuestMode::SaveAndWait => {
+            open_and_save(&runtime, &call, &workspace, "guest")?;
+            write_ready_marker(&marker_path, b"saved\n")?;
+        }
+        support::GuestMode::OpenAndWait => {
+            runtime.open_writable(&call, &open_arguments(&workspace)?)?;
+            write_ready_marker(&marker_path, b"writing\n")?;
+        }
+    }
     let mut line = String::new();
     let _bytes = std::io::stdin().read_line(&mut line)?;
     drop(runtime);
     Ok(())
 }
 
-fn write_saved_marker(path: &Path) -> TestResult<()> {
+fn write_ready_marker(path: &Path, content: &[u8]) -> TestResult<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| support::test_error(format!("create saved marker: {error}")))?;
-    file.write_all(b"saved\n")?;
+        .map_err(|error| support::test_error(format!("create readiness marker: {error}")))?;
+    file.write_all(content)?;
     file.sync_all()?;
     Ok(())
 }
@@ -579,6 +626,18 @@ async fn test_windows_excel_t22_wired_acceptance_finalize_saved() -> TestResult 
 #[tokio::test]
 async fn test_windows_excel_t22_wired_acceptance_rollback() -> TestResult {
     run_rollback().await
+}
+
+#[ignore = "TASK-484 human-present real Excel/COM wired-runtime acceptance"]
+#[tokio::test]
+async fn test_windows_excel_t22_wired_acceptance_finalize_saved_ten_cycles() -> TestResult {
+    run_finalize_saved_ten_cycles().await
+}
+
+#[ignore = "TASK-484 human-present real Excel/COM wired-runtime acceptance"]
+#[tokio::test]
+async fn test_windows_excel_t22_wired_acceptance_rollback_ten_cycles() -> TestResult {
+    run_rollback_ten_cycles().await
 }
 
 #[ignore = "TASK-480 human-present real Excel/COM wired-runtime acceptance"]

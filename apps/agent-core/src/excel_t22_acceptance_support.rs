@@ -1,4 +1,4 @@
-//! Shared support for the TASK-480 human-present wired-runtime acceptance.
+//! Shared support for the TASK-480/TASK-484 human-present wired-runtime acceptance.
 //!
 //! Responsibilities:
 //! - resolve the explicit workbook fixture, helper image, and repository-external evidence roots;
@@ -39,6 +39,8 @@ const GUEST_TEST_NAME: &str =
     "excel_t22_runtime::tests::acceptance::test_windows_excel_t22_wired_acceptance_guest";
 const HELPER_IMAGE: &str = "assistant-excel-save-helper.exe";
 const EXCEL_IMAGE: &str = "EXCEL.EXE";
+const TEST_SLEEPER_IMAGE: &str = "assistant-test-sleeper.exe";
+const PROCESS_NOT_FOUND_EXIT_CODE: i32 = 3;
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const PROCESS_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const PROCESS_TERMINATION_TIMEOUT: Duration = Duration::from_secs(15);
@@ -203,6 +205,13 @@ pub struct GuestConfig {
     pub workbook: PathBuf,
     pub timeout_ms: u64,
     pub marker_path: PathBuf,
+    pub mode: GuestMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuestMode {
+    SaveAndWait,
+    OpenAndWait,
 }
 
 impl GuestConfig {
@@ -210,9 +219,11 @@ impl GuestConfig {
         let Some(mode) = std::env::var_os(GUEST_MODE_ENV) else {
             return Ok(None);
         };
-        if mode != "save_and_wait" {
-            return Err(test_error("unknown TASK-480 guest mode"));
-        }
+        let mode = match mode.to_string_lossy().as_ref() {
+            "save_and_wait" => GuestMode::SaveAndWait,
+            "open_and_wait" => GuestMode::OpenAndWait,
+            _ => return Err(test_error("unknown TASK-480/TASK-484 guest mode")),
+        };
         let timeout_ms = required_env(GUEST_TIMEOUT_ENV)?
             .parse::<u64>()
             .map_err(|_| test_error("TASK-480 guest timeout is not an integer"))?;
@@ -239,6 +250,7 @@ impl GuestConfig {
             )?,
             timeout_ms,
             marker_path: PathBuf::from(required_env(GUEST_MARKER_ENV)?),
+            mode,
         }))
     }
 
@@ -268,6 +280,7 @@ pub struct OwnedGuest {
     child: Option<Child>,
     pub host_pid: u32,
     pub marker_path: PathBuf,
+    journal_root: PathBuf,
     pub helper_identity: Option<ProcessIdentity>,
     pub excel_identity: Option<ProcessIdentity>,
     stdout_log: PathBuf,
@@ -275,7 +288,7 @@ pub struct OwnedGuest {
 }
 
 impl OwnedGuest {
-    pub fn wait_for_saved(&mut self, timeout: Duration) -> TestResult<()> {
+    pub fn wait_for_marker(&mut self, timeout: Duration) -> TestResult<()> {
         let deadline = Instant::now() + timeout;
         loop {
             if self.marker_path.exists() {
@@ -285,14 +298,14 @@ impl OwnedGuest {
                 && let Some(status) = child.try_wait()?
             {
                 return Err(test_error(format!(
-                    "guest exited before saved marker: status={status}; stdout={}; stderr={}",
+                    "guest exited before readiness marker: status={status}; stdout={}; stderr={}",
                     read_log(&self.stdout_log),
                     read_log(&self.stderr_log)
                 )));
             }
             if Instant::now() >= deadline {
                 return Err(test_error(format!(
-                    "guest saved marker timed out after {}s; stdout={}; stderr={}",
+                    "guest readiness marker timed out after {}s; stdout={}; stderr={}",
                     timeout.as_secs(),
                     read_log(&self.stdout_log),
                     read_log(&self.stderr_log)
@@ -302,9 +315,12 @@ impl OwnedGuest {
         }
     }
 
+    pub fn wait_for_saved(&mut self, timeout: Duration) -> TestResult<()> {
+        self.wait_for_marker(timeout)
+    }
+
     pub fn capture_live_identities(&mut self) -> TestResult<()> {
-        let helper = find_child_identity(self.host_pid, HELPER_IMAGE, Duration::from_secs(30))?;
-        let excel = find_single_process_identity(EXCEL_IMAGE)?;
+        let (helper, excel) = read_journal_identities(&self.journal_root)?;
         self.helper_identity = Some(helper);
         self.excel_identity = Some(excel);
         Ok(())
@@ -337,6 +353,12 @@ impl OwnedGuest {
 
 impl Drop for OwnedGuest {
     fn drop(&mut self) {
+        if (self.helper_identity.is_none() || self.excel_identity.is_none())
+            && let Ok((helper, excel)) = read_journal_identities(&self.journal_root)
+        {
+            self.helper_identity.get_or_insert(helper);
+            self.excel_identity.get_or_insert(excel);
+        }
         if let Some(mut child) = self.child.take() {
             let _ = taskkill(self.host_pid, true);
             let _ = wait_child_exit(&mut child, PROCESS_CONVERGENCE_TIMEOUT);
@@ -351,7 +373,16 @@ impl Drop for OwnedGuest {
 }
 
 pub fn spawn_guest(workspace: &AcceptanceWorkspace, timeout_ms: u64) -> TestResult<OwnedGuest> {
-    let marker_path = workspace.evidence_root.join("guest-saved.ready");
+    spawn_guest_with_mode(workspace, timeout_ms, "save_and_wait", "guest-saved.ready")
+}
+
+pub fn spawn_guest_with_mode(
+    workspace: &AcceptanceWorkspace,
+    timeout_ms: u64,
+    mode: &str,
+    marker_name: &str,
+) -> TestResult<OwnedGuest> {
+    let marker_path = workspace.evidence_root.join(marker_name);
     if marker_path.exists() {
         return Err(test_error("guest marker already exists"));
     }
@@ -367,7 +398,7 @@ pub fn spawn_guest(workspace: &AcceptanceWorkspace, timeout_ms: u64) -> TestResu
         .arg("--exact")
         .arg("--nocapture")
         .arg("--test-threads=1")
-        .env(GUEST_MODE_ENV, "save_and_wait")
+        .env(GUEST_MODE_ENV, mode)
         .env(GUEST_HELPER_ENV, &workspace.helper_executable)
         .env(GUEST_HOST_ENV, &workspace.host_image)
         .env(GUEST_JOURNAL_ENV, &workspace.journal_root)
@@ -385,11 +416,34 @@ pub fn spawn_guest(workspace: &AcceptanceWorkspace, timeout_ms: u64) -> TestResu
         host_pid: child.id(),
         child: Some(child),
         marker_path,
+        journal_root: workspace.journal_root.clone(),
         helper_identity: None,
         excel_identity: None,
         stdout_log,
         stderr_log,
     })
+}
+
+pub fn write_acceptance_summary(label: &str, lines: &[String]) -> TestResult<PathBuf> {
+    let base = std::env::var_os(EVIDENCE_ENV).map_or_else(std::env::temp_dir, PathBuf::from);
+    let base = normalized_or_created_directory(&base, "evidence base")?;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| test_error(format!("system clock failed: {error}")))?
+        .as_nanos();
+    let path = base.join(format!(
+        "task484-{}-{nonce}-{label}.summary.log",
+        std::process::id()
+    ));
+    let mut file = File::create(&path)
+        .map_err(|error| io_error("create acceptance summary", &path, &error))?;
+    for line in lines {
+        writeln!(file, "{line}")
+            .map_err(|error| io_error("write acceptance summary", &path, &error))?;
+    }
+    file.sync_all()
+        .map_err(|error| io_error("sync acceptance summary", &path, &error))?;
+    Ok(path)
 }
 
 pub fn ensure_no_acceptance_processes(context: &str) -> TestResult<()> {
@@ -460,70 +514,103 @@ pub struct ProcessIdentity {
     pub executable_path: String,
 }
 
-pub fn find_child_identity(
-    parent_pid: u32,
-    image_name: &str,
-    timeout: Duration,
-) -> TestResult<ProcessIdentity> {
-    let deadline = Instant::now() + timeout;
-    let script = format!(
-        "$ids = @(Get-CimInstance Win32_Process -Filter \"ParentProcessId = {parent_pid}\" | Where-Object {{ $_.Name -ieq '{image_name}' }} | Select-Object -ExpandProperty ProcessId); foreach ($id in $ids) {{ [Console]::WriteLine($id) }}"
-    );
-    loop {
-        let output = run_bounded_tool(
-            "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-Command", script.as_str()],
-            true,
-            PROCESS_PROBE_TIMEOUT,
-            "find child process",
-        )?;
-        if output.status.success()
-            && let Some(line) = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-            && let Ok(pid) = line.parse::<u32>()
-            && let Some(identity) = probe_process_identity(pid)?
-        {
-            return Ok(identity);
+pub fn read_journal_identities(
+    journal_root: &Path,
+) -> TestResult<(ProcessIdentity, ProcessIdentity)> {
+    let mut helper = None;
+    let mut excel = None;
+    for entry in fs::read_dir(journal_root)
+        .map_err(|error| io_error("read journal root", journal_root, &error))?
+    {
+        let entry = entry
+            .map_err(|error| io_error("read journal directory entry", journal_root, &error))?;
+        if !entry.path().is_file() {
+            continue;
         }
-        if Instant::now() >= deadline {
-            return Err(test_error(format!(
-                "child {image_name} of pid {parent_pid} did not appear"
-            )));
+        let text = fs::read_to_string(entry.path())
+            .map_err(|error| io_error("read journal file", &entry.path(), &error))?;
+        let value = serde_json::from_str::<Value>(&text).map_err(|error| {
+            test_error(format!("parse journal {}: {error}", entry.path().display()))
+        })?;
+        if let Some(identity) = parse_identity_field(&value, "helper_identity")? {
+            merge_identity(&mut helper, identity, "helper")?;
         }
-        thread::sleep(Duration::from_millis(200));
+        if let Some(identity) = parse_identity_field(&value, "excel_identity")? {
+            merge_identity(&mut excel, identity, "Excel")?;
+        }
     }
+    let helper = helper.ok_or_else(|| test_error("journal family omitted helper identity"))?;
+    let excel = excel.ok_or_else(|| test_error("journal family omitted Excel identity"))?;
+    Ok((helper, excel))
 }
 
-pub fn find_single_process_identity(image_name: &str) -> TestResult<ProcessIdentity> {
-    let ids = process_ids(image_name)?;
-    if ids.len() != 1 {
-        return Err(test_error(format!(
-            "expected one {image_name}, found {ids:?}"
-        )));
+fn parse_identity_field(value: &Value, field: &str) -> TestResult<Option<ProcessIdentity>> {
+    let Some(identity) = value.get(field) else {
+        return Ok(None);
+    };
+    if identity.is_null() {
+        return Ok(None);
     }
-    let pid = ids
-        .first()
-        .copied()
-        .ok_or_else(|| test_error("missing image pid"))?;
-    probe_process_identity(pid)?
-        .ok_or_else(|| test_error(format!("{image_name} pid {pid} disappeared")))
+    let process_id = identity
+        .get("process_id")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value != 0)
+        .ok_or_else(|| test_error(format!("journal {field} has an invalid process id")))?;
+    let start_time_100ns = identity
+        .get("start_time_100ns")
+        .and_then(Value::as_u64)
+        .filter(|value| *value != 0)
+        .ok_or_else(|| test_error(format!("journal {field} has an invalid creation time")))?;
+    let executable_path = identity
+        .get("executable_path")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && Path::new(value).is_absolute())
+        .ok_or_else(|| test_error(format!("journal {field} has an invalid executable path")))?
+        .to_owned();
+    Ok(Some(ProcessIdentity {
+        process_id,
+        start_time_100ns,
+        executable_path,
+    }))
+}
+
+fn merge_identity(
+    slot: &mut Option<ProcessIdentity>,
+    identity: ProcessIdentity,
+    label: &str,
+) -> TestResult<()> {
+    if let Some(existing) = slot {
+        if *existing != identity {
+            return Err(test_error(format!(
+                "journal family contains inconsistent {label} identity"
+            )));
+        }
+    } else {
+        *slot = Some(identity);
+    }
+    Ok(())
 }
 
 pub fn probe_process_identity(process_id: u32) -> TestResult<Option<ProcessIdentity>> {
-    let script = format!(
-        "$p = Get-Process -Id {process_id} -ErrorAction Stop; [Console]::WriteLine($p.StartTime.ToFileTimeUtc()); [Console]::WriteLine($p.Path)"
-    );
+    let probe = test_sleeper_executable_path()?;
+    let probe_text = probe.to_string_lossy();
+    let process_id_text = process_id.to_string();
     let output = run_bounded_tool(
-        "powershell.exe",
-        &["-NoProfile", "-NonInteractive", "-Command", script.as_str()],
+        &probe_text,
+        &["--probe", process_id_text.as_str()],
         true,
         PROCESS_PROBE_TIMEOUT,
         "probe process identity",
     )?;
-    if !output.status.success() {
+    if output.status.code() == Some(PROCESS_NOT_FOUND_EXIT_CODE) {
         return Ok(None);
+    }
+    if !output.status.success() {
+        return Err(test_error(format!(
+            "process identity probe failed for pid {process_id}: {}",
+            output.status
+        )));
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut lines = text.lines();
@@ -538,6 +625,11 @@ pub fn probe_process_identity(process_id: u32) -> TestResult<Option<ProcessIdent
         .filter(|value| !value.is_empty())
         .ok_or_else(|| test_error("process identity probe omitted executable path"))?
         .to_owned();
+    if lines.next().is_some() {
+        return Err(test_error(
+            "process identity probe returned unexpected trailing output",
+        ));
+    }
     Ok(Some(ProcessIdentity {
         process_id,
         start_time_100ns,
@@ -713,6 +805,22 @@ fn helper_executable_path(host_image: &Path) -> TestResult<PathBuf> {
         )));
     }
     normalized_local_path(&helper, "helper executable")
+}
+
+fn test_sleeper_executable_path() -> TestResult<PathBuf> {
+    let host_image = normalized_local_path(&current_executable()?, "host image")?;
+    let debug_dir = host_image
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| test_error("host image has no target/debug ancestor"))?;
+    let probe = debug_dir.join(TEST_SLEEPER_IMAGE);
+    if !probe.is_file() {
+        return Err(test_error(format!(
+            "missing test process probe {}; build assistant-test-sleeper",
+            probe.display()
+        )));
+    }
+    normalized_local_path(&probe, "test process probe")
 }
 
 fn normalized_or_created_directory(path: &Path, context: &str) -> TestResult<PathBuf> {

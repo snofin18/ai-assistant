@@ -4,6 +4,8 @@
 //! - act as a root process that spawns one direct child copy of itself;
 //! - publish the child PID when the calling fixture requests it;
 //! - keep the root alive while the child sleeps, then reap the child.
+//! - provide a bounded process-identity probe/verified terminate mode for real-process
+//!   acceptance harnesses that must not depend on PowerShell.
 //!
 //! Boundaries:
 //! - test fixture only; no product API, GUI window, network, shell, COM, or Excel;
@@ -13,6 +15,8 @@
 
 use std::env;
 use std::ffi::OsString;
+#[cfg(windows)]
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 #[cfg(windows)]
@@ -39,6 +43,8 @@ const CHILD_PID_FILE_ENVIRONMENT: &str = "ASSISTANT_CONTROLLED_CHILD_PID_FILE";
 const DEFAULT_SLEEP_MILLIS: u64 = 60_000;
 const MAX_SLEEP_MILLIS: u64 = 300_000;
 const FAILURE_EXIT_CODE: u8 = 2;
+#[cfg(windows)]
+const PROCESS_NOT_FOUND_EXIT_CODE: u8 = 3;
 const CHILD_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const CHILD_CLEANUP_POLL: Duration = Duration::from_millis(20);
 #[cfg(windows)]
@@ -57,6 +63,8 @@ enum SleeperError {
     ChildTerminationFailed,
     ChildExitedWithFailure,
     #[cfg(windows)]
+    ProcessNotFound,
+    #[cfg(windows)]
     ProcessOpenFailed,
     #[cfg(windows)]
     ProcessIdentityFailed,
@@ -74,11 +82,54 @@ fn run() -> Result<(), SleeperError> {
     if let Some(mode) = arguments.next() {
         return if mode == "--terminate" {
             run_terminate_mode(arguments)
+        } else if mode == "--probe" {
+            run_probe_mode(arguments)
         } else {
             Err(SleeperError::InvalidArguments)
         };
     }
     run_sleeper()
+}
+
+#[cfg(windows)]
+fn run_probe_mode(arguments: impl Iterator<Item = OsString>) -> Result<(), SleeperError> {
+    let mut arguments = arguments;
+    let process_id = parse_argument::<u32>(arguments.next())?;
+    if arguments.next().is_some() {
+        return Err(SleeperError::InvalidArguments);
+    }
+    validate_probe_process_id(process_id)?;
+    // SAFETY: access is a closed rights mask and the returned handle is owned by
+    // OwnedProcessHandle for exactly one CloseHandle call.
+    let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }
+    {
+        Ok(handle) => OwnedProcessHandle(handle),
+        Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => {
+            return Err(SleeperError::ProcessNotFound);
+        }
+        Err(_) => return Err(SleeperError::ProcessOpenFailed),
+    };
+    let Some((start_time_100ns, executable_path)) = read_active_identity(&process)? else {
+        return Err(SleeperError::ProcessNotFound);
+    };
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{start_time_100ns}")
+        .and_then(|()| writeln!(stdout, "{executable_path}"))
+        .map_err(|_| SleeperError::ProcessIdentityFailed)
+}
+
+#[cfg(not(windows))]
+fn run_probe_mode(_arguments: impl Iterator<Item = OsString>) -> Result<(), SleeperError> {
+    Err(SleeperError::InvalidArguments)
+}
+
+#[cfg(windows)]
+const fn validate_probe_process_id(process_id: u32) -> Result<(), SleeperError> {
+    if process_id == 0 {
+        Err(SleeperError::InvalidArguments)
+    } else {
+        Ok(())
+    }
 }
 
 fn run_sleeper() -> Result<(), SleeperError> {
@@ -175,13 +226,40 @@ fn terminate_matching_process(
         Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(()),
         Err(_) => return Err(SleeperError::ProcessOpenFailed),
     };
+    let Some((start_time_100ns, executable_path)) = read_active_identity(&process)? else {
+        return Ok(());
+    };
+    if start_time_100ns != expected_start_time_100ns {
+        return Err(SleeperError::ProcessIdentityMismatch);
+    }
+    if !executable_path.eq_ignore_ascii_case(expected_executable_path) {
+        return Err(SleeperError::ProcessIdentityMismatch);
+    }
+    // SAFETY: the handle was identity-verified from the same live object and
+    // was opened with PROCESS_TERMINATE.
+    if unsafe { TerminateProcess(process.0, 1) }.is_err() {
+        return Err(SleeperError::ProcessTerminationFailed);
+    }
+    let timeout_millis =
+        u32::try_from(timeout_millis).map_err(|_| SleeperError::InvalidArguments)?;
+    // SAFETY: the handle remains live and was opened with PROCESS_SYNCHRONIZE.
+    if unsafe { WaitForSingleObject(process.0, timeout_millis) } != WAIT_OBJECT_0 {
+        return Err(SleeperError::ProcessTerminationTimeout);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn read_active_identity(
+    process: &OwnedProcessHandle,
+) -> Result<Option<(u64, String)>, SleeperError> {
     let mut exit_code = 0_u32;
     // SAFETY: the process handle is live and exit_code points to live writable storage.
     if unsafe { GetExitCodeProcess(process.0, &raw mut exit_code) }.is_err() {
         return Err(SleeperError::ProcessIdentityFailed);
     }
     if exit_code != u32::try_from(STILL_ACTIVE.0).unwrap_or(u32::MAX) {
-        return Ok(());
+        return Ok(None);
     }
     let mut creation = FILETIME::default();
     let mut exit = FILETIME::default();
@@ -204,9 +282,6 @@ fn terminate_matching_process(
     }
     let start_time_100ns =
         (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
-    if start_time_100ns != expected_start_time_100ns {
-        return Err(SleeperError::ProcessIdentityMismatch);
-    }
     let mut path_buffer = vec![0_u16; MAX_PROCESS_PATH_UNITS];
     let mut path_length =
         u32::try_from(path_buffer.len()).map_err(|_| SleeperError::ProcessIdentityFailed)?;
@@ -231,21 +306,7 @@ fn terminate_matching_process(
             .get(..path_length)
             .ok_or(SleeperError::ProcessIdentityFailed)?,
     );
-    if !executable_path.eq_ignore_ascii_case(expected_executable_path) {
-        return Err(SleeperError::ProcessIdentityMismatch);
-    }
-    // SAFETY: the handle was identity-verified from the same live object and
-    // was opened with PROCESS_TERMINATE.
-    if unsafe { TerminateProcess(process.0, 1) }.is_err() {
-        return Err(SleeperError::ProcessTerminationFailed);
-    }
-    let timeout_millis =
-        u32::try_from(timeout_millis).map_err(|_| SleeperError::InvalidArguments)?;
-    // SAFETY: the handle remains live and was opened with PROCESS_SYNCHRONIZE.
-    if unsafe { WaitForSingleObject(process.0, timeout_millis) } != WAIT_OBJECT_0 {
-        return Err(SleeperError::ProcessTerminationTimeout);
-    }
-    Ok(())
+    Ok(Some((start_time_100ns, executable_path)))
 }
 
 fn sleep_duration_from_environment() -> Result<Duration, SleeperError> {
@@ -358,6 +419,8 @@ fn terminate_and_reap(child: &mut Child) -> Result<(), SleeperError> {
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
+        #[cfg(windows)]
+        Err(SleeperError::ProcessNotFound) => ExitCode::from(PROCESS_NOT_FOUND_EXIT_CODE),
         Err(_) => ExitCode::from(FAILURE_EXIT_CODE),
     }
 }
@@ -392,5 +455,14 @@ mod tests {
             validate_terminate_identity(1, 1, r"C:\test\assistant-test-sleeper.exe"),
             Ok(())
         );
+    }
+
+    #[test]
+    fn test_probe_validation_rejects_zero_and_accepts_positive_pid() {
+        assert_eq!(
+            validate_probe_process_id(0),
+            Err(SleeperError::InvalidArguments)
+        );
+        assert_eq!(validate_probe_process_id(1), Ok(()));
     }
 }
