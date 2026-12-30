@@ -15,6 +15,7 @@
 
 use std::env;
 use std::ffi::OsString;
+#[cfg(windows)]
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -42,6 +43,7 @@ const CHILD_PID_FILE_ENVIRONMENT: &str = "ASSISTANT_CONTROLLED_CHILD_PID_FILE";
 const DEFAULT_SLEEP_MILLIS: u64 = 60_000;
 const MAX_SLEEP_MILLIS: u64 = 300_000;
 const FAILURE_EXIT_CODE: u8 = 2;
+#[cfg(windows)]
 const PROCESS_NOT_FOUND_EXIT_CODE: u8 = 3;
 const CHILD_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const CHILD_CLEANUP_POLL: Duration = Duration::from_millis(20);
@@ -60,6 +62,7 @@ enum SleeperError {
     ChildWaitFailed,
     ChildTerminationFailed,
     ChildExitedWithFailure,
+    #[cfg(windows)]
     ProcessNotFound,
     #[cfg(windows)]
     ProcessOpenFailed,
@@ -416,6 +419,7 @@ fn terminate_and_reap(child: &mut Child) -> Result<(), SleeperError> {
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
+        #[cfg(windows)]
         Err(SleeperError::ProcessNotFound) => ExitCode::from(PROCESS_NOT_FOUND_EXIT_CODE),
         Err(_) => ExitCode::from(FAILURE_EXIT_CODE),
     }
