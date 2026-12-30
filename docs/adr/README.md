@@ -141,8 +141,9 @@
 | **0119** | `0119-automation-model-inheritance.md` | **Accepted** | automation 创建时必须读取建立它的当前人类 thread 的 `model` 原值并显式传入；禁止应用默认、`config.toml` 默认、provider fallback、历史示例或猜测。创建后必须逐字核对持久化 model，读取失败或不一致即 fail-closed（2026-12-09 人类明确要求；TASK-448） |
 | **0120** | `0120-excel-helper-scalar-save-payload.md` | **Accepted** | 固定 Excel helper `execute_scalar_save` 的 scoped A1/named-range selector、scalar、4096-cell/256 KiB 边界与 layered save receipt；TASK-452 已消解 metadata/range/file digest、scope、readback 与 shadow P1/P2；2026-12-14 人类批准并由 TASK-453 同步 workflow spec，production COM/Tool surface 仍待实现卡（TASK-451 / TASK-452 / TASK-453） |
 | **0121** | `0121-excel-t22-production-tool-host-client.md` | **Accepted** | 冻结 T2.2 两个模型可见 Tool、Host helper launcher/client 显式注入、Runtime L1 与 helper 双层 shadow、control/journal v2 `finalize_saved`/`shadow_disposition`/`save_attempted` 及 saved/writing 保留证据的 recovery 矩阵；2026-12-18 人类明确批准并由 TASK-472 正式化，production surface 与 Adapter/ToolBus 仍待实现和真机验收 |
+| **0122** | `0122-excel-t21-production-elevation.draft.md` | **Draft** | 冻结 Excel T2.1 production elevation 边界：`excel_t21` 非测试编译但仅 doc-hidden 导出窄 facade，lifecycle 从 test 文件迁回生产模块，binary-private Windows composition root/runtime-check，并在 elevated runtime 上重跑单次/10 次真实 COM；不开放 AdapterKind::Excel、ToolBus、`tools.json` 或 D8 recovery，G8/G9 继续关闭（TASK-485） |
 
-**下一个可用编号：0122**（= §1 与 §2 已用最大号 **0121** + 1；由 `cargo run -p xtask -- adr-index`
+**下一个可用编号：0123**（= §1 与 §2 已用最大号 **0122** + 1；由 `cargo run -p xtask -- adr-index`
 的 `adr/next-number-wrong` 规则机器校验，写错即红灯）。
 
 **0027 不是新的可用号** —— 它已被“`#[allow]` 的唯一合法位置”这条决策占用；该号现已由
